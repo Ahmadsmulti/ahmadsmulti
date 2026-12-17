@@ -1,0 +1,174 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-void: #f5f5f7;
+  --text-primary: #0a0a0c;
+  --text-secondary: #4a4a52;
+  --text-muted: #71717a;
+  --glass-bg: rgba(0, 0, 0, 0.045);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.78);
+  --glass-border-tl: rgba(0, 0, 0, 0.18);
+  --glass-border-br: rgba(0, 0, 0, 0.06);
+  --glass-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.8), 0 12px 32px rgba(0, 0, 0, 0.08);
+  --hover-border: #000000;
+  --cta-bg: #0a0a0c;
+  --cta-text: #ffffff;
+  --orb-1: rgba(0, 0, 0, 0.06);
+  --orb-2: rgba(80, 80, 90, 0.05);
+}
+
+.dark {
+  --bg-void: #030303;
+  --text-primary: #ffffff;
+  --text-secondary: #b4b4bc;
+  --text-muted: #787882;
+  --glass-bg: rgba(255, 255, 255, 0.06);
+  --glass-bg-elevated: rgba(14, 14, 16, 0.82);
+  --glass-border-tl: rgba(255, 255, 255, 0.22);
+  --glass-border-br: rgba(255, 255, 255, 0.06);
+  --glass-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25), 0 14px 36px rgba(0, 0, 0, 0.7);
+  --hover-border: #ffffff;
+  --cta-bg: #ffffff;
+  --cta-text: #000000;
+  --orb-1: rgba(255, 255, 255, 0.12);
+  --orb-2: rgba(180, 180, 180, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-void);
+  color: var(--text-primary);
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.font-display {
+  font-family: 'Outfit', sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Liquid Glass Surface (only used on top chrome bars/toasts) */
+.liquid-glass {
+  background: var(--glass-bg-elevated);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid var(--glass-border-tl);
+  border-left: 1px solid var(--glass-border-tl);
+  border-right: 1px solid var(--glass-border-br);
+  border-bottom: 1px solid var(--glass-border-br);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.liquid-glass-elevated {
+  background: var(--glass-bg-elevated);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--glass-border-tl);
+  border-left: 1px solid var(--glass-border-tl);
+  border-right: 1px solid var(--glass-border-br);
+  border-bottom: 1px solid var(--glass-border-br);
+  box-shadow: var(--glass-shadow);
+}
+
+/* Fast GPU-composited Monochrome Card (no expensive per-card backdrop-filter blur) */
+.liquid-card {
+  background: rgba(255, 255, 255, 0.72);
+  border-top: 1px solid var(--glass-border-tl);
+  border-left: 1px solid var(--glass-border-tl);
+  border-right: 1px solid var(--glass-border-br);
+  border-bottom: 1px solid var(--glass-border-br);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 6px 18px rgba(0, 0, 0, 0.06);
+  content-visibility: auto;
+  contain-intrinsic-size: 168px;
+  transition: transform 0.14s ease-out, border-color 0.14s ease-out;
+}
+
+.dark .liquid-card {
+  background: rgba(18, 18, 22, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+.liquid-card:hover,
+.liquid-card:focus-visible {
+  border-color: var(--hover-border);
+  transform: translateY(-2px);
+}
+
+/* Performance mode disables remaining chrome blurs and orb motion */
+.perf-mode .liquid-glass,
+.perf-mode .liquid-glass-elevated {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Ambient Monochrome Orbs */
+@keyframes floatOrbSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(45px, -35px, 0) scale(1.08);
+  }
+}
+
+@keyframes floatOrbReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-50px, 40px, 0) scale(1.06);
+  }
+}
+
+.ambient-orb-1 {
+  background: radial-gradient(circle, var(--orb-1) 0%, transparent 70%);
+  animation: floatOrbSlow 22s ease-in-out infinite;
+}
+
+.ambient-orb-2 {
+  background: radial-gradient(circle, var(--orb-2) 0%, transparent 70%);
+  animation: floatOrbReverse 28s ease-in-out infinite;
+}
+
+.perf-mode .ambient-orb-1,
+.perf-mode .ambient-orb-2 {
+  animation: none !important;
+  opacity: 0.15;
+}
+
+/* CRT Shader Overlay inside Stream Player */
+.crt-shader-overlay {
+  pointer-events: none;
+  background:
+    linear-gradient(
+      rgba(18, 16, 16, 0) 50%, 
+      rgba(0, 0, 0, 0.38) 50%
+    ),
+    radial-gradient(
+      circle at center,
+      transparent 65%,
+      rgba(0, 0, 0, 0.55) 100%
+    );
+  background-size: 100% 3px, 100% 100%;
+}
+
+/* Hide scrollbars cleanly on horizontal filter bar while keeping scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "AHMAD LAUNCHER",
+  "description": "A Monochrome Black & White Liquid Glass Browser Game Streaming Portal and WebAssembly Launcher.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
