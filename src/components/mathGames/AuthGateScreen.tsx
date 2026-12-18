@@ -1,52 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, User, LogIn, UserPlus, Crown, ArrowLeft, Trash2 } from 'lucide-react';
+import { Lock, User, LogIn, UserPlus, Crown, ArrowLeft } from 'lucide-react';
 import {
   claimOwnerAccount,
   fetchOwnerStatus,
   getLastAuthNotice,
-  getSavedAccounts,
   loginAccount,
-  registerAccount,
-  removeSavedAccount,
-  switchToSavedAccount,
-  type SavedAccountEntry
+  registerAccount
 } from './multiplayerClient';
-
-function SavedRoleTag({ role }: { role?: string }) {
-  if (role === 'owner') {
-    return (
-      <span className="px-1.5 py-0.5 rounded bg-[#facc15] text-[#0f172a] text-[10px] font-black">
-        👑 Ägare
-      </span>
-    );
-  }
-  if (role === 'admin') {
-    return (
-      <span className="px-1.5 py-0.5 rounded bg-[#0284c7] text-white text-[10px] font-black">
-        🛡️ Admin
-      </span>
-    );
-  }
-  if (role === 'helper') {
-    return (
-      <span className="px-1.5 py-0.5 rounded bg-[#10b981] text-white text-[10px] font-black">
-        🤝 Hjälpare
-      </span>
-    );
-  }
-  return null;
-}
 
 export default function AuthGateScreen() {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [switchingUser, setSwitchingUser] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(() => getLastAuthNotice());
   const [ownerClaimed, setOwnerClaimed] = useState<boolean>(true);
   const [ownerClaimMode, setOwnerClaimMode] = useState<boolean>(false);
-  const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>(() => getSavedAccounts());
 
   useEffect(() => {
     let cancelled = false;
@@ -79,26 +48,6 @@ export default function AuthGateScreen() {
     }
   };
 
-  const handleQuickSwitch = async (acct: SavedAccountEntry) => {
-    setError(null);
-    setSwitchingUser(acct.username);
-    const res = await switchToSavedAccount(acct.username);
-    setSwitchingUser(null);
-    if (!res.ok) {
-      setSavedAccounts(getSavedAccounts());
-      setAuthMode('login');
-      setUsername(acct.username);
-      setPassword('');
-      setError(res.error || 'Kunde inte byta konto.');
-    }
-  };
-
-  const handleRemoveSaved = (e: React.MouseEvent, targetUsername: string) => {
-    e.stopPropagation();
-    removeSavedAccount(targetUsername);
-    setSavedAccounts(getSavedAccounts());
-  };
-
   return (
     <div
       className="min-h-screen bg-[#f4f8fb] flex flex-col items-center justify-center px-4 py-8"
@@ -125,52 +74,12 @@ export default function AuthGateScreen() {
               {ownerClaimMode ? 'Skapa Ägar-konto' : 'Ahmadmultiplikation'}
             </h1>
             <p className="text-xs font-bold text-white/90">
-              Multipla konton · Dina framsteg sparas i molnet
+              Multipla konton · Säkra molnkonton i databasen
             </p>
           </div>
         </div>
 
         <div className="p-6 space-y-5">
-          {!ownerClaimMode && savedAccounts.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-xs font-black text-[#334155]">
-                Sparade konton ({savedAccounts.length})
-              </div>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
-                {savedAccounts.map((acct) => (
-                  <div
-                    key={acct.username}
-                    onClick={() => void handleQuickSwitch(acct)}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f8fafc] hover:bg-[#eff6ff] border-2 border-[#cbd5e1] hover:border-[#37a7e9] cursor-pointer transition-colors"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-7 h-7 rounded-lg bg-[#234f32] text-white flex items-center justify-center font-black text-xs shrink-0">
-                        {acct.username.slice(0, 1).toUpperCase()}
-                      </div>
-                      <span className="text-xs font-black text-[#0f172a] truncate">
-                        {acct.username}
-                      </span>
-                      <SavedRoleTag role={acct.role} />
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="px-2 py-1 rounded-lg bg-[#234f32] text-white text-[11px] font-black">
-                        {switchingUser === acct.username ? 'Öppnar...' : 'Logga in'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => handleRemoveSaved(e, acct.username)}
-                        title="Ta bort sparat konto från listan"
-                        className="p-1 rounded-lg text-[#64748b] hover:text-[#dc2626] hover:bg-[#fee2e2] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           {!ownerClaimMode && (
             <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#f1f5f9] border border-[#cbd5e1]">
               <button
@@ -255,7 +164,7 @@ export default function AuthGateScreen() {
 
             <div className="text-[11px] font-bold text-[#475569] bg-[#f8fafc] border border-[#e2e8f0] rounded-xl px-3 py-2 flex items-center gap-2">
               <span className="text-sm">☁️</span>
-              <span>Alla mynt, avatar-kläder, trädgård och rekord sparas på varje konto.</span>
+              <span>Alla konton, mynt, avatar-kläder och rekord sparas i databasen.</span>
             </div>
 
             {error && (

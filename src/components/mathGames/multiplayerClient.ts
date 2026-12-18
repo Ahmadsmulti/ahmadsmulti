@@ -53,7 +53,8 @@ export const GAME_MAX_SLOTS: Record<string, number> = {
   'snake-3x3': 1,
   'obby-3x3': 8,
   'speedescape-3x3': 8,
-  'flappy-3x3': 1
+  'flappy-3x3': 1,
+  'steal-brainrot-3x3': 6
 };
 
 export function getGameMaxSlots(slug: string | null | undefined): number {
@@ -139,6 +140,7 @@ export interface ServerAnnouncement {
   fromUsername: string;
   senderRole?: StaffRole;
   message: string;
+  targetSlug?: string;
   createdAt: string;
 }
 
@@ -165,26 +167,19 @@ export interface ServerProgressSnapshot {
   speedBoost: boolean;
   noMathMode: boolean;
   gardenSave: Record<string, unknown>;
+  stealSave?: Record<string, unknown>;
   bestScores: Record<string, number>;
   gameStats: Record<string, MathGameStats>;
 }
 
 const GARDEN_KEY = 'garden_farm_v3';
-
-export const SESSION_STORAGE_KEY = 'ahmad_auth_session_token';
-const TAB_SESSION_STORAGE_KEY = 'ahmad_tab_auth_session_token';
-const SAVED_ACCOUNTS_KEY = 'ahmad_saved_accounts_v1';
-
-export interface SavedAccountEntry {
-  username: string;
-  token: string;
-  role?: StaffRole;
-  lastUsedAt: number;
-}
+const STEAL_KEY = 'ahmad_steal_brainrot_v1';
 
 let sessionToken: string | null = null;
 let currentUsername: string | null = null;
 let isSessionChecking = false;
+let accountChooserOpen = false;
+let activeGameSlugForAlerts: string | null = null;
 let onlinePlayersCache: Array<{ username: string; slug: string | null }> = [];
 export type AdminAbuseEventId =
   | 'disco-party'
@@ -192,7 +187,12 @@ export type AdminAbuseEventId =
   | 'lucky-shower'
   | 'super-chaos'
   | 'boss-event'
-  | 'game-special';
+  | 'game-special'
+  | 'taco-rain'
+  | 'crab-raid'
+  | 'winter-blizzard'
+  | 'mutation-frenzy'
+  | 'ahmad-snap';
 
 export interface OwnerAbuseEvent {
   id: string;
@@ -202,6 +202,10 @@ export interface OwnerAbuseEvent {
   targetSlug?: string;
   serverCode?: string;
   gameCmd?: string;
+  song?: string;
+  mutation?: string;
+  traits?: string[];
+  snapActivated?: boolean;
   durationSec: number;
   fromUsername: string;
   createdAt: number;
@@ -232,6 +236,7 @@ const ANNOUNCE_EVENT = 'ahmad-announcement-updated';
 const ABUSE_EVENT = 'ahmad-owner-abuse-updated';
 const FRIENDS_EVENT = 'ahmad-friends-updated';
 const CHAT_EVENT = 'ahmad-server-chat-updated';
+const ACTIVE_GAME_EVENT = 'ahmad-active-game-updated';
 export const SERVER_CODE_EVENT = 'ahmad-server-code-updated';
 
 let friendsDirectoryCache: FriendsDirectoryState = {
@@ -370,6 +375,26 @@ export function hydrateGardenSnapshot(gardenSave?: Record<string, unknown>): voi
   }
 }
 
+export function getLocalStealJson(): Record<string, unknown> {
+  try {
+    const raw = localStorage.getItem(scopedStorageKey(STEAL_KEY));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function hydrateStealSnapshot(stealSave?: Record<string, unknown>): void {
+  if (!stealSave || typeof stealSave !== 'object') return;
+  try {
+    localStorage.setItem(scopedStorageKey(STEAL_KEY), JSON.stringify(stealSave));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function applyServerSnapshotToClient(
   snap?: ServerProgressSnapshot,
   opts?: { protectRecentCoinsMs?: number }
@@ -380,6 +405,9 @@ export function applyServerSnapshotToClient(
   if (snap.gardenSave && typeof snap.gardenSave === 'object') {
     hydrateGardenSnapshot(snap.gardenSave);
   }
+  if (snap.stealSave && typeof snap.stealSave === 'object') {
+    hydrateStealSnapshot(snap.stealSave);
+  }
 }
 
 export function collectClientSnapshot(): ServerProgressSnapshot {
@@ -388,65 +416,10 @@ export function collectClientSnapshot(): ServerProgressSnapshot {
   return {
     ...avatar,
     gardenSave: getLocalGardenJson(),
+    stealSave: getLocalStealJson(),
     bestScores: scores.bestScores,
     gameStats: scores.gameStats
   };
-}
-
-export function getSavedAccounts(): SavedAccountEntry[] {
-  try {
-    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (e): e is SavedAccountEntry =>
-          Boolean(e) &&
-          typeof e.username === 'string' &&
-          typeof e.token === 'string' &&
-          e.username.trim().length > 0 &&
-          e.token.trim().length > 0
-      )
-      .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0));
-  } catch {
-    return [];
-  }
-}
-
-function upsertSavedAccount(entry: SavedAccountEntry): void {
-  try {
-    const list = getSavedAccounts().filter(
-      (a) => a.username.toLowerCase() !== entry.username.toLowerCase()
-    );
-    list.unshift(entry);
-    localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(list.slice(0, 10)));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function removeSavedAccount(username: string): void {
-  try {
-    const next = getSavedAccounts().filter(
-      (a) => a.username.toLowerCase() !== username.trim().toLowerCase()
-    );
-    localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore
-  }
-  emit(AUTH_EVENT);
-}
-
-function clearTabSessionToken(tokToMatch?: string | null) {
-  try {
-    sessionStorage.removeItem(TAB_SESSION_STORAGE_KEY);
-    if (!tokToMatch || localStorage.getItem(SESSION_STORAGE_KEY) === tokToMatch) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
 }
 
 function closeWebSocket() {
@@ -474,12 +447,8 @@ function forceLocalSignOut(noticeMessage: string) {
     clearTimeout(saveDebounceTimer);
     saveDebounceTimer = null;
   }
-  const prevTok = sessionToken;
   sessionToken = null;
-  clearTabSessionToken(prevTok);
-  if (currentUsername) {
-    removeSavedAccount(currentUsername);
-  }
+  accountChooserOpen = false;
   currentUsername = null;
   setActiveAccountScope(null);
   pendingGiftsCache = [];
@@ -555,6 +524,10 @@ function connectWebSocket() {
         return;
       }
       if (type === 'server:announcement' && typeof msg.message === 'string') {
+        const targetSlug =
+          typeof msg.targetSlug === 'string' && msg.targetSlug.trim()
+            ? msg.targetSlug.trim()
+            : undefined;
         activeAnnouncement = {
           fromUsername: String(msg.fromUsername || 'Ägaren'),
           senderRole:
@@ -562,6 +535,7 @@ function connectWebSocket() {
               ? msg.senderRole
               : undefined,
           message: msg.message,
+          ...(targetSlug ? { targetSlug } : {}),
           createdAt: String(msg.createdAt || new Date().toISOString())
         };
         emit(ANNOUNCE_EVENT);
@@ -677,6 +651,15 @@ function setupLocalSyncListeners() {
   window.addEventListener('math-economy-updated', handler);
   window.addEventListener('math-scores-updated', handler);
   window.addEventListener('math-garden-updated', handler);
+  window.addEventListener('math-steal-updated', handler);
+  window.addEventListener('pagehide', () => {
+    if (!sessionToken) return;
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = null;
+    }
+    void saveProgressNow();
+  });
 }
 
 export async function saveProgressNow(): Promise<void> {
@@ -684,8 +667,11 @@ export async function saveProgressNow(): Promise<void> {
   try {
     const res = await fetch('/api/progress/save', {
       method: 'POST',
+      credentials: 'include',
+      keepalive: true,
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'AhmadClient',
         Authorization: `Bearer ${sessionToken}`
       },
       body: JSON.stringify({ snapshot: collectClientSnapshot() })
@@ -708,8 +694,6 @@ export function scheduleProgressSave(): void {
   }, 650);
 }
 
-const AUTH_CHOOSER_FLAG = 'ahmad_account_chooser_open';
-
 function applyAuthenticatedPayload(data: {
   token: string;
   user: {
@@ -723,25 +707,10 @@ function applyAuthenticatedPayload(data: {
   };
 }) {
   lastAuthNotice = null;
+  accountChooserOpen = false;
   sessionToken = data.token;
   currentUsername = data.user.username;
   setActiveAccountScope(data.user.username);
-  try {
-    sessionStorage.removeItem(AUTH_CHOOSER_FLAG);
-    sessionStorage.setItem(TAB_SESSION_STORAGE_KEY, data.token);
-    localStorage.setItem(SESSION_STORAGE_KEY, data.token);
-  } catch {
-    // Ignore storage errors
-  }
-  const effectiveRole: StaffRole = data.user.isOwner
-    ? 'owner'
-    : data.user.role || 'player';
-  upsertSavedAccount({
-    username: data.user.username,
-    token: data.token,
-    role: effectiveRole,
-    lastUsedAt: Date.now()
-  });
 
   pendingGiftsCache = Array.isArray(data.user.pendingGifts) ? data.user.pendingGifts : [];
   if (data.user.snapshot) {
@@ -757,21 +726,6 @@ function applyAuthenticatedPayload(data: {
   connectWebSocket();
   emit(AUTH_EVENT);
   emit(GIFT_EVENT);
-}
-
-function getTabInitialToken(): string | null {
-  try {
-    const tabTok = sessionStorage.getItem(TAB_SESSION_STORAGE_KEY);
-    if (tabTok && tabTok.trim()) return tabTok.trim();
-    const sharedTok = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (sharedTok && sharedTok.trim()) {
-      sessionStorage.setItem(TAB_SESSION_STORAGE_KEY, sharedTok.trim());
-      return sharedTok.trim();
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
 }
 
 async function fetchMeWithTimeout(token?: string | null): Promise<Response> {
@@ -794,87 +748,41 @@ async function fetchMeWithTimeout(token?: string | null): Promise<Response> {
 
 export async function tryAutoRestoreSession(tokenOverride?: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
-  const isExplicitSwitch = Boolean(tokenOverride && tokenOverride.trim());
-  const savedToken = tokenOverride?.trim() || getTabInitialToken();
-  const chooserOpen = !isExplicitSwitch && (() => {
-    try {
-      return sessionStorage.getItem(AUTH_CHOOSER_FLAG) === '1';
-    } catch {
-      return false;
-    }
-  })();
+  const savedToken = tokenOverride?.trim() || null;
 
-  if (!savedToken && chooserOpen) {
+  if (!savedToken && accountChooserOpen) {
     isSessionChecking = false;
     emit(AUTH_EVENT);
     return false;
   }
 
-  // Show loading indicator only when verifying a saved token/explicit switch;
-  // when checking cookie silently without a stored token, keep AuthGateScreen interactive immediately.
-  if (savedToken) {
-    isSessionChecking = true;
-    emit(AUTH_EVENT);
-  }
   setupLocalSyncListeners();
 
   try {
-    if (savedToken) {
-      const res = await fetchMeWithTimeout(savedToken);
-      if (res.ok) {
-        const data = (await res.json()) as {
-          token?: string;
-          user?: {
-            username: string;
-            role?: StaffRole;
-            isOwner?: boolean;
-            isAdmin?: boolean;
-            isHelper?: boolean;
-            pendingGifts?: GiftItem[];
-            snapshot?: ServerProgressSnapshot;
-          };
+    const res = await fetchMeWithTimeout(savedToken);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        token?: string;
+        user?: {
+          username: string;
+          role?: StaffRole;
+          isOwner?: boolean;
+          isAdmin?: boolean;
+          isHelper?: boolean;
+          pendingGifts?: GiftItem[];
+          snapshot?: ServerProgressSnapshot;
         };
-        if (data?.user) {
-          applyAuthenticatedPayload({
-            token: data.token || savedToken,
-            user: data.user
-          });
-          return true;
-        }
-      } else if (res.status === 401 || res.status === 403) {
-        clearTabSessionToken(savedToken);
-      } else {
-        return false;
-      }
-    }
-
-    // Fallback: restore via HttpOnly session cookie (survives iframe storage partitioning)
-    if (!isExplicitSwitch && !chooserOpen) {
-      const cookieRes = await fetchMeWithTimeout(null);
-      if (cookieRes.ok) {
-        const data = (await cookieRes.json()) as {
-          token?: string;
-          user?: {
-            username: string;
-            role?: StaffRole;
-            isOwner?: boolean;
-            isAdmin?: boolean;
-            isHelper?: boolean;
-            pendingGifts?: GiftItem[];
-            snapshot?: ServerProgressSnapshot;
-          };
-        };
-        if (data?.user && data?.token) {
-          applyAuthenticatedPayload({
-            token: data.token,
-            user: data.user
-          });
-          return true;
-        }
+      };
+      if (data?.user && (data.token || savedToken)) {
+        applyAuthenticatedPayload({
+          token: data.token || savedToken!,
+          user: data.user
+        });
+        return true;
       }
     }
   } catch {
-    // Timeout or transient network failure: fall back cleanly without deleting saved tokens
+    // Transient offline/timeout — leave UI responsive
   } finally {
     isSessionChecking = false;
     emit(AUTH_EVENT);
@@ -882,40 +790,8 @@ export async function tryAutoRestoreSession(tokenOverride?: string): Promise<boo
   return false;
 }
 
-export async function switchToSavedAccount(
-  username: string
-): Promise<{ ok: boolean; error?: string }> {
-  const entry = getSavedAccounts().find(
-    (a) => a.username.toLowerCase() === username.trim().toLowerCase()
-  );
-  if (!entry) {
-    return { ok: false, error: 'Kontot hittades inte i listan.' };
-  }
-  if (sessionToken && currentUsername) {
-    await saveProgressNow();
-  }
-  closeWebSocket();
-  const ok = await tryAutoRestoreSession(entry.token);
-  if (!ok) {
-    return {
-      ok: false,
-      error: `Sessionen för ${entry.username} behöver loggas in igen — skriv ditt lösenord så sparas inloggningen.`
-    };
-  }
-  return { ok: true };
-}
-
 if (typeof window !== 'undefined') {
-  try {
-    if (getTabInitialToken()) {
-      isSessionChecking = true;
-      void tryAutoRestoreSession();
-    } else if (sessionStorage.getItem(AUTH_CHOOSER_FLAG) !== '1') {
-      void tryAutoRestoreSession();
-    }
-  } catch {
-    isSessionChecking = false;
-  }
+  void tryAutoRestoreSession();
 }
 
 export async function enterAccount(
@@ -1024,7 +900,7 @@ export async function registerAccount(
 ): Promise<{ ok: boolean; error?: string }> {
   setupLocalSyncListeners();
   try {
-    const res = await fetch('/api/auth/register', {
+    const res = await fetch('/signup', {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -1053,7 +929,7 @@ export async function loginAccount(
 ): Promise<{ ok: boolean; error?: string }> {
   setupLocalSyncListeners();
   try {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetch('/login', {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -1082,14 +958,8 @@ export async function openAccountSwitcher(): Promise<void> {
     saveDebounceTimer = null;
   }
   await saveProgressNow();
-  const prevTok = sessionToken;
   sessionToken = null;
-  clearTabSessionToken(prevTok);
-  try {
-    sessionStorage.setItem(AUTH_CHOOSER_FLAG, '1');
-  } catch {
-    // Ignore
-  }
+  accountChooserOpen = true;
   currentUsername = null;
   setActiveAccountScope(null);
   pendingGiftsCache = [];
@@ -1112,17 +982,8 @@ export async function logoutAccount(): Promise<void> {
   }
   await saveProgressNow();
   const tok = sessionToken;
-  const oldUsername = currentUsername;
   sessionToken = null;
-  clearTabSessionToken(tok);
-  try {
-    sessionStorage.removeItem(AUTH_CHOOSER_FLAG);
-  } catch {
-    // Ignore
-  }
-  if (oldUsername) {
-    removeSavedAccount(oldUsername);
-  }
+  accountChooserOpen = false;
   currentUsername = null;
   setActiveAccountScope(null);
   pendingGiftsCache = [];
@@ -1385,16 +1246,20 @@ export async function staffKickUser(
   }
 }
 
-export async function staffAnnounce(message: string): Promise<{ ok: boolean; error?: string }> {
+export async function staffAnnounce(
+  message: string,
+  targetSlug?: string
+): Promise<{ ok: boolean; error?: string }> {
   if (!sessionToken) return { ok: false, error: 'Inte inloggad.' };
   try {
+    const cleanTarget = targetSlug && targetSlug !== 'all' ? targetSlug : undefined;
     const res = await fetch('/api/staff/announce', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${sessionToken}`
       },
-      body: JSON.stringify({ message })
+      body: JSON.stringify({ message, ...(cleanTarget ? { targetSlug: cleanTarget } : {}) })
     });
     const data = await res.json();
     return res.ok ? { ok: true } : { ok: false, error: data.error || 'Kunde inte skicka utrop.' };
@@ -1534,23 +1399,30 @@ export async function ownerGrantCoins(payload: {
 }
 
 export async function ownerAnnounce(
-  message: string
+  message: string,
+  targetSlug?: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!sessionToken) return { ok: false, error: 'Inte inloggad.' };
   try {
+    const cleanTarget = targetSlug && targetSlug !== 'all' ? targetSlug : undefined;
     const res = await fetch('/api/owner/announce', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${sessionToken}`
       },
-      body: JSON.stringify({ message })
+      body: JSON.stringify({ message, ...(cleanTarget ? { targetSlug: cleanTarget } : {}) })
     });
     const data = await res.json();
     return res.ok ? { ok: true } : { ok: false, error: data.error || 'Kunde inte skicka utrop.' };
   } catch {
     return { ok: false, error: 'Nätverksfel.' };
   }
+}
+
+export function emitLocalOwnerAbuse(event: OwnerAbuseEvent): void {
+  activeAbuseEvent = event;
+  emit(ABUSE_EVENT);
 }
 
 export async function triggerOwnerAdminAbuse(payload: {
@@ -1560,6 +1432,10 @@ export async function triggerOwnerAdminAbuse(payload: {
   targetSlug?: string;
   serverCode?: string;
   gameCmd?: string;
+  song?: string;
+  mutation?: string;
+  traits?: string[];
+  snapActivated?: boolean;
   durationSec?: number;
 }): Promise<{ ok: boolean; recipients?: number; event?: OwnerAbuseEvent; error?: string }> {
   if (!sessionToken) return { ok: false, error: 'Inte inloggad.' };
@@ -1757,6 +1633,24 @@ export function getLastAuthNotice(): string | null {
 export function clearServerAnnouncement(): void {
   activeAnnouncement = null;
   emit(ANNOUNCE_EVENT);
+}
+
+export function setActiveGameSlugForAlerts(slug: string | null): void {
+  const next = slug || null;
+  if (activeGameSlugForAlerts === next) return;
+  activeGameSlugForAlerts = next;
+  emit(ACTIVE_GAME_EVENT);
+}
+
+export function useActiveGameSlugForAlerts(): string | null {
+  const [slug, setSlug] = useState<string | null>(activeGameSlugForAlerts);
+  useEffect(() => {
+    const sync = () => setSlug(activeGameSlugForAlerts);
+    sync();
+    window.addEventListener(ACTIVE_GAME_EVENT, sync);
+    return () => window.removeEventListener(ACTIVE_GAME_EVENT, sync);
+  }, []);
+  return slug;
 }
 
 export function useAuthSession(): {

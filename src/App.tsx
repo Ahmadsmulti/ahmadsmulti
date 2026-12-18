@@ -10,11 +10,14 @@ import { downloadPortableRobloxZip } from './utils/portableRobloxZip';
 import MathFrontPage from './components/MathFrontPage';
 import AuthGateScreen from './components/mathGames/AuthGateScreen';
 import { useMathEconomy } from './components/mathGames/avatarStore';
+import { MATH_GAME_CATALOG } from './components/mathGames/mathQuestionEngine';
 import {
   acknowledgeGifts,
   clearServerAnnouncement,
+  useActiveGameSlugForAlerts,
   useAuthSession,
   useGiftAlerts,
+  useOwnerAbuseEvent,
   useServerAnnouncement
 } from './components/mathGames/multiplayerClient';
 
@@ -629,6 +632,8 @@ export default function App() {
   canAccessLauncherRef.current = canAccessLauncher;
   const giftAlerts = useGiftAlerts();
   const serverAnnouncement = useServerAnnouncement();
+  const activeGameSlug = useActiveGameSlugForAlerts();
+  const activeAbuse = useOwnerAbuseEvent();
   const [isDark, setIsDark] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<
     'downloader' | 'forceopen' | 'games' | 'recent' | 'requests'
@@ -1227,7 +1232,16 @@ export default function App() {
     </div>
   );
 
-  const announcementBanner = serverAnnouncement && (
+  const shouldShowAnnouncement = Boolean(
+    serverAnnouncement &&
+      (!serverAnnouncement.targetSlug || serverAnnouncement.targetSlug === activeGameSlug)
+  );
+  const targetedGameTitle = serverAnnouncement?.targetSlug
+    ? MATH_GAME_CATALOG.find((g) => g.slug === serverAnnouncement.targetSlug)?.title ??
+      serverAnnouncement.targetSlug
+    : null;
+
+  const announcementBanner = shouldShowAnnouncement && serverAnnouncement && (
     <div
       className={`fixed top-3 left-1/2 -translate-x-1/2 z-[90] w-[92%] max-w-lg rounded-2xl border-2 shadow-2xl px-4 py-2.5 flex items-center justify-between gap-3 ${
         serverAnnouncement.senderRole === 'helper'
@@ -1240,6 +1254,11 @@ export default function App() {
       <div className="flex items-center gap-2.5 min-w-0">
         <Megaphone className="w-5 h-5 shrink-0" />
         <div className="text-xs font-extrabold leading-snug truncate sm:whitespace-normal">
+          {targetedGameTitle && (
+            <span className="mr-1.5 inline-block px-1.5 py-0.5 rounded bg-black/20 text-[10px] font-black uppercase tracking-wide">
+              🎮 {targetedGameTitle}
+            </span>
+          )}
           <span className="uppercase tracking-wide opacity-90">
             {serverAnnouncement.senderRole === 'helper'
               ? `🤝 Hjälp-tips från ${serverAnnouncement.fromUsername}: `
@@ -1261,9 +1280,32 @@ export default function App() {
     </div>
   );
 
+  const lobbyDiscoOverlay = !activeGameSlug &&
+    activeAbuse &&
+    (!activeAbuse.targetSlug || activeAbuse.targetSlug === 'global') && (
+      <div className="pointer-events-none fixed inset-0 z-[75] overflow-hidden">
+        <div className="absolute inset-0 border-[4px] border-[#ec4899]/80 shadow-[inset_0_0_55px_rgba(236,72,153,0.4),inset_0_0_90px_rgba(56,189,248,0.3)] disco-color-cycle" />
+        <div
+          className="disco-beam-left absolute -top-24 -left-16 w-[48vw] h-[145vh]"
+          style={{
+            background:
+              'conic-gradient(from 135deg at 10% 0%, transparent 0deg, rgba(236,72,153,0.32) 18deg, rgba(250,204,21,0.25) 32deg, transparent 52deg)'
+          }}
+        />
+        <div
+          className="disco-beam-right absolute -top-24 -right-16 w-[48vw] h-[145vh]"
+          style={{
+            background:
+              'conic-gradient(from 205deg at 90% 0%, transparent 0deg, rgba(56,189,248,0.34) 18deg, rgba(168,85,247,0.28) 34deg, transparent 54deg)'
+          }}
+        />
+      </div>
+    );
+
   if (!isUnlocked || !canAccessLauncher) {
     return (
       <>
+        {lobbyDiscoOverlay}
         {announcementBanner}
         <MathFrontPage onUnlockLauncher={handleUnlockLauncher} />
         {giftToastBanner}

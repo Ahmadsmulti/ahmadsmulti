@@ -31,8 +31,17 @@ import {
   Flame,
   Globe,
   PartyPopper,
-  Rocket
+  Rocket,
+  Music,
+  Snowflake
 } from 'lucide-react';
+import {
+  ADMIN_SONG_LABELS,
+  playSnapSound,
+  startAdminSong,
+  unlockAdminAudio,
+  type AdminSongId
+} from './adminAbuseAudio';
 import {
   AVATAR_SHOP_ITEMS,
   addCoins,
@@ -79,6 +88,7 @@ import {
   resolveHelpRequest,
   updateOwnerCredentials,
   triggerOwnerAdminAbuse,
+  emitLocalOwnerAbuse,
   getGameMaxSlots,
   type AdminAbuseEventId,
   type OwnerUserRow,
@@ -125,13 +135,53 @@ export const ALL_ADMIN_COMMANDS: CommandDoc[] = [
   },
   {
     id: 'owner-abuse',
-    name: '👑 Admin Abuse (Live Kaos i Alla 22 Spel)',
+    name: '👑 Admin Abuse (Live Kaos i Alla Spel)',
     syntax: ';abuse',
     category: 'owner',
     categoryLabel: '👑 Ägare',
-    desc: 'Endast Ägaren · Startar globalt 3D Admin Abuse-event (Disco, Kosmisk Storm, Lyckoregn & Spel-Kaos) för alla i rummet/servern!',
+    desc: 'Endast Ägaren · Startar globalt 3D Admin Abuse-event (Disco, Tacos, Krabbor, Snöstorm & Spel-Kaos) för alla i rummet/servern!',
     isOwner: true,
     directAction: 'owner-abuse-special'
+  },
+  {
+    id: 'owner-ahmad-snap',
+    name: '🫰 THE AHMAD SNAP (Aktivera ALLA Event!)',
+    syntax: ';snap',
+    category: 'owner',
+    categoryLabel: '👑 Ägare',
+    desc: 'Endast Ägaren · Din avatar knäpper med fingrarna, chockvåg skakar hela världen och AKTIVERAR ALLA event, låtar & Ahmad-mutationer!',
+    isOwner: true,
+    directAction: 'owner-ahmad-snap'
+  },
+  {
+    id: 'owner-taco-rain',
+    name: '🌮 It\'s Raining Tacos + Musik',
+    syntax: ';tacos',
+    category: 'owner',
+    categoryLabel: '👑 Ägare',
+    desc: 'Endast Ägaren · Regnar 3D-tacos från himlen med Taco-låten & Taco-mutation!',
+    isOwner: true,
+    directAction: 'owner-taco-rain'
+  },
+  {
+    id: 'owner-crab-raid',
+    name: '🦀 Crab Raid + Krabb-dans',
+    syntax: ';crabs',
+    category: 'owner',
+    categoryLabel: '👑 Ägare',
+    desc: 'Endast Ägaren · Dansande röda 3D-krabbor invaderar världen med Crab Raid-musik & Crabbed-mutation!',
+    isOwner: true,
+    directAction: 'owner-crab-raid'
+  },
+  {
+    id: 'owner-blizzard',
+    name: '❄️ Winter Blizzard (Snöstorm)',
+    syntax: ';blizzard',
+    category: 'owner',
+    categoryLabel: '👑 Ägare',
+    desc: 'Endast Ägaren · Kall snöstorm med Winter-mutation i alla världar!',
+    isOwner: true,
+    directAction: 'owner-blizzard'
   },
   {
     id: 'owner-server',
@@ -358,6 +408,24 @@ export const ALL_ADMIN_COMMANDS: CommandDoc[] = [
     directAction: 'garden-grow'
   },
   {
+    id: 'garden-ahmadcrops-cheat',
+    name: '🍎 +10 av Alla Ahmad-Grödor',
+    syntax: ';ahmadcrops',
+    category: 'games',
+    categoryLabel: '🌍 Världar',
+    desc: 'Ger +10 Ahmad-Äpple, Ahmad-Melon, Ahmad-Banan & Ahmad-Stjärnfrukt direkt i Trädgården!',
+    directAction: 'garden-ahmadcrops'
+  },
+  {
+    id: 'steal-cash-cheat',
+    name: '🧠 +500K $ i Steal a Brainrot',
+    syntax: ';stealcash',
+    category: 'games',
+    categoryLabel: '🌍 Världar',
+    desc: 'Ger +500 000 $ och släpper Ahmad-Brainrots i Steal a Brainrot!',
+    directAction: 'steal-cash'
+  },
+  {
     id: 'tsunami-max-cheat',
     name: '🌊 Maxa Tsunami (Bas 16 + Jetpack)',
     syntax: ';tsunami max',
@@ -510,6 +578,7 @@ export default function AdminCommandModal({
   const [loadingStaffUsers, setLoadingStaffUsers] = useState(false);
   const [banReasonInput, setBanReasonInput] = useState('');
   const [announceInput, setAnnounceInput] = useState('');
+  const [announceTargetGame, setAnnounceTargetGame] = useState<'all' | MathGameSlug>('all');
   const [adminKickReason, setAdminKickReason] = useState('');
   const [adminAnnounceInput, setAdminAnnounceInput] = useState('');
 
@@ -536,6 +605,9 @@ export default function AdminCommandModal({
   const [abuseTargetGame, setAbuseTargetGame] = useState<MathGameSlug>(
     () => activeGameSlug ?? MATH_GAME_CATALOG[0].slug
   );
+  const [abuseSong, setAbuseSong] = useState<AdminSongId>('all');
+  const [abuseMutation, setAbuseMutation] = useState<string>('ahmad');
+  const [abuseTraits, setAbuseTraits] = useState<string[]>(['ahmad', 'taco', 'crab']);
   const [abuseBusy, setAbuseBusy] = useState(false);
 
   useEffect(() => {
@@ -909,6 +981,56 @@ export default function AdminCommandModal({
       runLiveGameCmd('garden-grow');
       return;
     }
+    if (cmd.directAction === 'garden-ahmadcrops') {
+      runLiveGameCmd('ahmadcrops');
+      return;
+    }
+    if (cmd.directAction === 'steal-cash') {
+      runLiveGameCmd('steal-cash', 500000);
+      return;
+    }
+    if (cmd.directAction === 'owner-ahmad-snap') {
+      void runOwnerAbuse({
+        eventId: 'ahmad-snap',
+        label: '🫰 THE AHMAD SNAP · ALLA EVENT AKTIVA!',
+        song: 'all',
+        mutation: 'ahmad',
+        traits: ['ahmad', 'taco', 'crab'],
+        snapActivated: true,
+        enableGodSpeed: true
+      });
+      return;
+    }
+    if (cmd.directAction === 'owner-taco-rain') {
+      void runOwnerAbuse({
+        eventId: 'taco-rain',
+        label: "🌮 IT'S RAINING TACOS!",
+        song: 'tacos',
+        mutation: 'taco',
+        traits: ['taco']
+      });
+      return;
+    }
+    if (cmd.directAction === 'owner-crab-raid') {
+      void runOwnerAbuse({
+        eventId: 'crab-raid',
+        label: '🦀 CRAB RAID INVASION!',
+        song: 'crab',
+        mutation: 'crabbed',
+        traits: ['crab']
+      });
+      return;
+    }
+    if (cmd.directAction === 'owner-blizzard') {
+      void runOwnerAbuse({
+        eventId: 'winter-blizzard',
+        label: '❄️ WINTER BLIZZARD!',
+        song: 'disco',
+        mutation: 'winter',
+        traits: ['winter']
+      });
+      return;
+    }
     if (cmd.directAction === 'tsunami-max') {
       runLiveGameCmd('tsunami-max');
       return;
@@ -990,6 +1112,10 @@ export default function AdminCommandModal({
     targetSlugOverride?: string;
     durationSec?: number;
     enableGodSpeed?: boolean;
+    song?: AdminSongId;
+    mutation?: string;
+    traits?: string[];
+    snapActivated?: boolean;
   }) => {
     if (!isOwner) {
       notify('👑 Endast Ägaren kan starta Admin Abuse!', false);
@@ -1003,6 +1129,47 @@ export default function AdminCommandModal({
       setAdminGodMode(true);
       setAdminSpeedBoost(true);
     }
+    const chosenSong = opts.song ?? abuseSong;
+    const chosenMutation = opts.mutation ?? abuseMutation;
+    const chosenTraits = opts.traits ?? abuseTraits;
+    const resolvedSong: AdminSongId =
+      chosenSong && chosenSong !== 'none'
+        ? chosenSong
+        : opts.eventId === 'taco-rain'
+          ? 'tacos'
+          : opts.eventId === 'crab-raid'
+            ? 'crab'
+            : opts.eventId === 'ahmad-snap'
+              ? 'all'
+              : opts.eventId === 'disco-party'
+                ? 'disco'
+                : 'none';
+    const isSnap = Boolean(opts.snapActivated || opts.eventId === 'ahmad-snap');
+    const durationSec = opts.durationSec ?? 25;
+
+    // Synchronously unlock Web Audio inside click handler & ignite disco lights immediately
+    unlockAdminAudio();
+    if (isSnap) playSnapSound(false);
+    if (resolvedSong !== 'none') startAdminSong(resolvedSong, false);
+    const nowMs = Date.now();
+    emitLocalOwnerAbuse({
+      id: `local-${nowMs}`,
+      eventId: opts.eventId,
+      label: opts.label,
+      scope: chosenScope,
+      targetSlug: chosenGame,
+      serverCode: currentServerCode,
+      gameCmd: shortGame,
+      song: resolvedSong,
+      mutation: chosenMutation,
+      traits: chosenTraits,
+      snapActivated: isSnap,
+      durationSec,
+      fromUsername: getAuthenticatedUsername() || 'Ägaren',
+      createdAt: nowMs,
+      expiresAt: nowMs + durationSec * 1000
+    });
+
     const res = await triggerOwnerAdminAbuse({
       eventId: opts.eventId,
       label: opts.label,
@@ -1010,12 +1177,16 @@ export default function AdminCommandModal({
       targetSlug: chosenGame,
       serverCode: currentServerCode,
       gameCmd: shortGame,
-      durationSec: opts.durationSec ?? 22
+      song: resolvedSong,
+      mutation: chosenMutation,
+      traits: chosenTraits,
+      snapActivated: isSnap,
+      durationSec
     });
     setAbuseBusy(false);
     if (res.ok) {
-      if (chosenGame !== 'global' && activeGameSlug === chosenGame && gameExecutor) {
-        gameExecutor(shortGame || `abuse-${chosenGame.replace('-3x3', '')}`);
+      if (activeGameSlug && gameExecutor && (chosenScope === 'global' || activeGameSlug === chosenGame)) {
+        gameExecutor(opts.eventId === 'ahmad-snap' ? 'ahmad-snap' : shortGame || `abuse-${activeGameSlug.replace('-3x3', '')}`);
       }
       notify(
         `👑 ADMIN ABUSE STARTAT: "${opts.label}" · Skickat live till ${
@@ -1284,10 +1455,14 @@ export default function AdminCommandModal({
       } else {
         void (async () => {
           const res = isOwner
-            ? await ownerAnnounce(origRestText)
-            : await staffAnnounce(origRestText);
+            ? await ownerAnnounce(origRestText, announceTargetGame)
+            : await staffAnnounce(origRestText, announceTargetGame);
           if (res.ok) {
-            notify(`📢 Skickade utrop: "${origRestText}"`);
+            const gameLabel =
+              announceTargetGame === 'all'
+                ? 'Alla spel'
+                : MATH_GAME_CATALOG.find((g) => g.slug === announceTargetGame)?.title ?? announceTargetGame;
+            notify(`📢 Skickade utrop (${gameLabel}): "${origRestText}"`);
           } else {
             notify(res.error || 'Kunde inte skicka utrop.', false);
           }
@@ -1404,15 +1579,57 @@ export default function AdminCommandModal({
           }
         })();
       }
+    } else if (cmd === 'ahmadcrops' || cmd === 'ahmadseed') {
+      runLiveGameCmd('ahmadcrops');
+    } else if (cmd === 'stealcash' || cmd === 'steal' || cmd === 'stealbrainrot') {
+      runLiveGameCmd('steal-cash', Number.isFinite(arg1) ? arg1 : 500000);
+    } else if (cmd === 'snap' || cmd === 'ahmadsnap') {
+      void runOwnerAbuse({
+        eventId: 'ahmad-snap',
+        label: '🫰 THE AHMAD SNAP · ALLA EVENT AKTIVA!',
+        song: 'all',
+        mutation: 'ahmad',
+        traits: ['ahmad', 'taco', 'crab'],
+        snapActivated: true,
+        enableGodSpeed: true
+      });
+    } else if (cmd === 'tacos' || cmd === 'tacorain') {
+      void runOwnerAbuse({
+        eventId: 'taco-rain',
+        label: "🌮 IT'S RAINING TACOS!",
+        song: 'tacos',
+        mutation: 'taco',
+        traits: ['taco']
+      });
+    } else if (cmd === 'crabs' || cmd === 'crabraid') {
+      void runOwnerAbuse({
+        eventId: 'crab-raid',
+        label: '🦀 CRAB RAID INVASION!',
+        song: 'crab',
+        mutation: 'crabbed',
+        traits: ['crab']
+      });
+    } else if (cmd === 'blizzard' || cmd === 'snow') {
+      void runOwnerAbuse({
+        eventId: 'winter-blizzard',
+        label: '❄️ WINTER BLIZZARD!',
+        song: 'disco',
+        mutation: 'winter',
+        traits: ['winter']
+      });
     } else if (cmd === 'abuse' || cmd === 'adminabuse' || cmd === 'kaos') {
       if (!isOwner) {
         notify('👑 Endast Ägaren kan starta Admin Abuse.', false);
       } else {
-        const evMap: Record<string, { eventId: AdminAbuseEventId; label: string; god?: boolean }> = {
-          disco: { eventId: 'disco-party', label: '🪩 DISCO PARTY & 2× KAOS!' },
-          cosmic: { eventId: 'cosmic-rain', label: '🌌 KOSMISK REGNBÅGS-STORM!' },
-          lucky: { eventId: 'lucky-shower', label: '🍀 GULD- & MYNTREGN!' },
-          chaos: { eventId: 'super-chaos', label: '⚡ ULTRA-FART & GOD MODE!', god: true }
+        const evMap: Record<string, { eventId: AdminAbuseEventId; label: string; god?: boolean; song?: AdminSongId; mut?: string; snap?: boolean }> = {
+          disco: { eventId: 'disco-party', label: '🪩 DISCO PARTY & 2× KAOS!', song: 'disco' },
+          cosmic: { eventId: 'cosmic-rain', label: '🌌 KOSMISK REGNBÅGS-STORM!', song: 'phonk', mut: 'cosmic' },
+          lucky: { eventId: 'lucky-shower', label: '🍀 GULD- & MYNTREGN!', song: 'disco', mut: 'gold' },
+          chaos: { eventId: 'super-chaos', label: '⚡ ULTRA-FART & GOD MODE!', god: true, song: 'phonk' },
+          tacos: { eventId: 'taco-rain', label: "🌮 IT'S RAINING TACOS!", song: 'tacos', mut: 'taco' },
+          crab: { eventId: 'crab-raid', label: '🦀 CRAB RAID INVASION!', song: 'crab', mut: 'crabbed' },
+          winter: { eventId: 'winter-blizzard', label: '❄️ WINTER BLIZZARD!', song: 'disco', mut: 'winter' },
+          snap: { eventId: 'ahmad-snap', label: '🫰 THE AHMAD SNAP · ALLA EVENT AKTIVA!', god: true, song: 'all', mut: 'ahmad', snap: true }
         };
         const picked = evMap[restText] ?? {
           eventId: 'game-special' as AdminAbuseEventId,
@@ -1421,7 +1638,10 @@ export default function AdminCommandModal({
         void runOwnerAbuse({
           eventId: picked.eventId,
           label: picked.label,
-          enableGodSpeed: Boolean(picked.god)
+          enableGodSpeed: Boolean(picked.god),
+          song: picked.song,
+          mutation: picked.mut,
+          snapActivated: picked.snap
         });
       }
     } else if (cmd === 'help' || cmd === 'kommandon') {
@@ -2226,7 +2446,13 @@ export default function AdminCommandModal({
                       type="button"
                       onClick={() => {
                         addCoins(amt);
-                        notify(`Gav +${amt.toLocaleString('sv-SE')} mynt!`);
+                        let extra = '';
+                        if (gameExecutor) {
+                          const sub = gameExecutor('game-money', amt);
+                          if (sub?.ok) extra = ` · ${sub.text}`;
+                        }
+                        void saveProgressNow();
+                        notify(`Gav +${amt.toLocaleString('sv-SE')} mynt!${extra}`);
                       }}
                       className="px-2.5 py-1.5 rounded-lg bg-[#eab308] hover:bg-[#ca8a04] text-[#0f172a] font-black text-xs cursor-pointer"
                     >
@@ -2237,6 +2463,8 @@ export default function AdminCommandModal({
                     type="button"
                     onClick={() => {
                       setCoins(999999999);
+                      if (gameExecutor) gameExecutor('game-money', 10_000_000);
+                      void saveProgressNow();
                       notify('Satte mynt till 999 999 999!');
                     }}
                     className="px-2.5 py-1.5 rounded-lg bg-[#f59e0b] text-[#0f172a] font-black text-xs cursor-pointer"
@@ -2271,7 +2499,13 @@ export default function AdminCommandModal({
                       const n = Number(customCoinsInput);
                       if (Number.isFinite(n) && n > 0) {
                         addCoins(n);
-                        notify(`Gav +${Math.floor(n).toLocaleString('sv-SE')} mynt!`);
+                        let extra = '';
+                        if (gameExecutor) {
+                          const sub = gameExecutor('game-money', Math.floor(n));
+                          if (sub?.ok) extra = ` · ${sub.text}`;
+                        }
+                        void saveProgressNow();
+                        notify(`Gav +${Math.floor(n).toLocaleString('sv-SE')} mynt!${extra}`);
                       }
                     }}
                     className="px-2.5 py-1 rounded-lg bg-[#38bdf8] text-[#0f172a] font-black text-xs cursor-pointer"
@@ -2410,13 +2644,40 @@ export default function AdminCommandModal({
                     🌱 Maxa Trädgård
                   </button>
                   {activeGameSlug === 'garden-3x3' && (
-                    <button
-                      type="button"
-                      onClick={() => runLiveGameCmd('garden-grow')}
-                      className="px-3 py-1.5 rounded-lg bg-[#eab308] text-[#0f172a] text-xs font-black cursor-pointer"
-                    >
-                      🌈 Mogna Alla
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => runLiveGameCmd('garden-grow')}
+                        className="px-3 py-1.5 rounded-lg bg-[#eab308] text-[#0f172a] text-xs font-black cursor-pointer"
+                      >
+                        🌈 Mogna Alla
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => runLiveGameCmd('ahmadcrops')}
+                        className="px-3 py-1.5 rounded-lg bg-[#f43f5e] text-white text-xs font-black cursor-pointer"
+                      >
+                        🍎 +10 Ahmad-Grödor
+                      </button>
+                    </>
+                  )}
+                  {activeGameSlug === 'steal-brainrot-3x3' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => runLiveGameCmd('steal-cash', 500000)}
+                        className="px-3 py-1.5 rounded-lg bg-[#16a34a] text-white text-xs font-black cursor-pointer"
+                      >
+                        💸 +500K $
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => runLiveGameCmd('ahmad-snap')}
+                        className="px-3 py-1.5 rounded-lg bg-[#d946ef] text-white text-xs font-black cursor-pointer"
+                      >
+                        🧠 Ahmad Brainrots
+                      </button>
+                    </>
                   )}
                   {activeGameSlug === 'tsunami-3x3' && (
                     <>
@@ -2604,19 +2865,40 @@ export default function AdminCommandModal({
               )}
 
               <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Välj mål för utrop"
+                  value={announceTargetGame}
+                  onChange={(e) => setAnnounceTargetGame(e.target.value as 'all' | MathGameSlug)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#1e293b] border border-[#facc15]/40 text-xs font-bold text-[#fef08a]"
+                >
+                  <option value="all">🌐 Alla spel / Hela sajten</option>
+                  {MATH_GAME_CATALOG.map((g) => (
+                    <option key={g.slug} value={g.slug}>
+                      🎮 {g.title}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={announceInput}
                   onChange={(e) => setAnnounceInput(e.target.value)}
-                  placeholder="Skicka globalt server-utrop..."
+                  placeholder={
+                    announceTargetGame === 'all'
+                      ? 'Skicka globalt server-utrop...'
+                      : `Utrop till ${MATH_GAME_CATALOG.find((g) => g.slug === announceTargetGame)?.title ?? announceTargetGame}...`
+                  }
                   className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-[#1e293b] border border-[#facc15]/40 text-xs font-bold text-white"
                 />
                 <button
                   type="button"
                   onClick={async () => {
-                    const res = await ownerAnnounce(announceInput);
+                    const res = await ownerAnnounce(announceInput, announceTargetGame);
                     if (res.ok) {
-                      notify(`📢 Skickade: "${announceInput.trim()}"`);
+                      const targetTitle =
+                        announceTargetGame === 'all'
+                          ? 'Alla spel'
+                          : MATH_GAME_CATALOG.find((g) => g.slug === announceTargetGame)?.title ?? announceTargetGame;
+                      notify(`📢 Skickade (${targetTitle}): "${announceInput.trim()}"`);
                       setAnnounceInput('');
                     } else notify(res.error || 'Fel.', false);
                   }}
@@ -2776,19 +3058,40 @@ export default function AdminCommandModal({
                 </button>
               </div>
               <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Välj mål för admin-utrop"
+                  value={announceTargetGame}
+                  onChange={(e) => setAnnounceTargetGame(e.target.value as 'all' | MathGameSlug)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#1e293b] border border-[#38bdf8]/40 text-xs font-bold text-[#7dd3fc]"
+                >
+                  <option value="all">🌐 Alla spel / Hela sajten</option>
+                  {MATH_GAME_CATALOG.map((g) => (
+                    <option key={g.slug} value={g.slug}>
+                      🎮 {g.title}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={adminAnnounceInput}
                   onChange={(e) => setAdminAnnounceInput(e.target.value)}
-                  placeholder="Admin-utrop..."
+                  placeholder={
+                    announceTargetGame === 'all'
+                      ? 'Admin-utrop till hela sajten...'
+                      : `Admin-utrop i ${MATH_GAME_CATALOG.find((g) => g.slug === announceTargetGame)?.title ?? announceTargetGame}...`
+                  }
                   className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-[#1e293b] border border-[#38bdf8]/40 text-xs font-bold text-white"
                 />
                 <button
                   type="button"
                   onClick={async () => {
-                    const res = await staffAnnounce(adminAnnounceInput);
+                    const res = await staffAnnounce(adminAnnounceInput, announceTargetGame);
                     if (res.ok) {
-                      notify(`🛡️ Skickade utrop!`);
+                      const targetTitle =
+                        announceTargetGame === 'all'
+                          ? 'Alla spel'
+                          : MATH_GAME_CATALOG.find((g) => g.slug === announceTargetGame)?.title ?? announceTargetGame;
+                      notify(`🛡️ Skickade utrop (${targetTitle})!`);
                       setAdminAnnounceInput('');
                     } else notify(res.error || 'Fel.', false);
                   }}
@@ -2859,6 +3162,28 @@ export default function AdminCommandModal({
           {/* TAB 5: OWNER ADMIN ABUSE */}
           {!isPureHelper && adminTab === 'abuse' && isOwner && (
             <div className="space-y-3">
+              {/* HERO AHMAD SNAP BUTTON */}
+              <button
+                type="button"
+                disabled={abuseBusy}
+                onClick={() =>
+                  void runOwnerAbuse({
+                    eventId: 'ahmad-snap',
+                    label: '🫰 THE AHMAD SNAP · ALLA EVENT AKTIVA!',
+                    song: 'all',
+                    mutation: 'ahmad',
+                    traits: ['ahmad', 'taco', 'crab'],
+                    snapActivated: true,
+                    enableGodSpeed: true,
+                    durationSec: 30
+                  })
+                }
+                className="w-full px-4 py-3.5 rounded-xl bg-gradient-to-r from-[#facc15] via-[#ec4899] to-[#7c3aed] text-white text-sm font-black border-2 border-[#fef08a] shadow-lg hover:scale-[1.01] transition-transform cursor-pointer flex items-center justify-center gap-2"
+              >
+                <span className="text-lg">🫰</span>
+                <span>THE AHMAD SNAP — KNÄPP &amp; AKTIVERA ALLA EVENT!</span>
+              </button>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
@@ -2879,7 +3204,7 @@ export default function AdminCommandModal({
                   onClick={() => {
                     const next = !ownerForceMutations;
                     setOwnerForceMutations(next);
-                    notify(next ? '👑 100% Kosmisk Mutation PÅ!' : 'Mutationer AV.');
+                    notify(next ? '👑 100% Kosmisk/Ahmad Mutation PÅ!' : 'Mutationer AV.');
                   }}
                   className={`px-3 py-2.5 rounded-xl text-xs font-black border cursor-pointer flex items-center justify-center gap-1.5 ${
                     ownerForceMutations ? 'bg-[#d946ef] text-white border-[#f0abfc]' : 'bg-[#1e293b] text-[#f0abfc] border-[#d946ef]/40'
@@ -2902,6 +3227,91 @@ export default function AdminCommandModal({
                 </button>
               </div>
 
+              {/* Jukebox Music Selector */}
+              <div className="rounded-xl bg-[#1e293b] border border-[#facc15]/30 p-2.5 space-y-1.5">
+                <div className="text-[11px] font-black text-[#fef08a] flex items-center gap-1.5">
+                  <Music className="w-3.5 h-3.5 text-[#facc15]" />
+                  <span>🎵 Admin Abuse Låtar (Jukebox):</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(ADMIN_SONG_LABELS) as AdminSongId[]).map((sid) => (
+                    <button
+                      key={sid}
+                      type="button"
+                      onClick={() => setAbuseSong(sid)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border ${
+                        abuseSong === sid
+                          ? 'bg-[#facc15] text-[#0f172a] border-[#fef08a]'
+                          : 'bg-[#0f172a] text-[#cbd5e1] border-white/10 hover:border-[#facc15]/50'
+                      }`}
+                    >
+                      {ADMIN_SONG_LABELS[sid]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Special Mutations & Traits */}
+              <div className="rounded-xl bg-[#1e293b] border border-[#c084fc]/35 p-2.5 space-y-2">
+                <div className="text-[11px] font-black text-[#f0abfc]">
+                  🧬 Special-Mutation &amp; Egenskaper (Traits):
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    ['ahmad', '👑 Ahmad ×1000'],
+                    ['taco', '🌮 Taco ×120'],
+                    ['crabbed', '🦀 Crabbed ×150'],
+                    ['winter', '❄️ Winter ×90'],
+                    ['void', '🕳️ Void ×500'],
+                    ['cosmic', '🌌 Kosmisk ×250'],
+                    ['rainbow', '🌈 Regnbåge']
+                  ].map(([mId, label]) => (
+                    <button
+                      key={mId}
+                      type="button"
+                      onClick={() => setAbuseMutation(mId)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer border ${
+                        abuseMutation === mId
+                          ? 'bg-[#d946ef] text-white border-[#f0abfc]'
+                          : 'bg-[#0f172a] text-[#cbd5e1] border-white/10'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-white/10">
+                  <span className="text-[10px] font-bold text-[#94a3b8] mr-1">Traits:</span>
+                  {[
+                    ['ahmad', '👑 Ahmad'],
+                    ['taco', '🌮 Taco'],
+                    ['crab', '🦀 Krabba'],
+                    ['winter', '❄️ Vinter'],
+                    ['galactic', '🌌 Galaktisk']
+                  ].map(([tId, label]) => {
+                    const active = abuseTraits.includes(tId);
+                    return (
+                      <button
+                        key={tId}
+                        type="button"
+                        onClick={() =>
+                          setAbuseTraits((prev) =>
+                            prev.includes(tId) ? prev.filter((x) => x !== tId) : [...prev, tId]
+                          )
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-black cursor-pointer border ${
+                          active
+                            ? 'bg-[#38bdf8] text-[#0f172a] border-[#bae6fd]'
+                            : 'bg-[#0f172a] text-[#94a3b8] border-white/10'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex rounded-xl overflow-hidden border border-[#e879f9]/40 bg-[#1e293b]">
                   <button
@@ -2922,7 +3332,7 @@ export default function AdminCommandModal({
                     }`}
                   >
                     <Globe className="w-3.5 h-3.5" />
-                    <span>Alla 22 spel</span>
+                    <span>Alla {MATH_GAME_CATALOG.length} spel</span>
                   </button>
                 </div>
                 {abuseScope === 'room' && (
@@ -2941,6 +3351,53 @@ export default function AdminCommandModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={abuseBusy}
+                  onClick={() =>
+                    void runOwnerAbuse({
+                      eventId: 'taco-rain',
+                      label: "🌮 IT'S RAINING TACOS!",
+                      song: abuseSong === 'none' ? 'tacos' : abuseSong,
+                      mutation: abuseMutation || 'taco'
+                    })
+                  }
+                  className="px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#f59e0b] to-[#ef4444] text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <span>🌮</span>
+                  <span>It&apos;s Raining Tacos!</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={abuseBusy}
+                  onClick={() =>
+                    void runOwnerAbuse({
+                      eventId: 'crab-raid',
+                      label: '🦀 CRAB RAID INVASION!',
+                      song: abuseSong === 'none' ? 'crab' : abuseSong,
+                      mutation: abuseMutation || 'crabbed'
+                    })
+                  }
+                  className="px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#dc2626] to-[#f97316] text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <span>🦀</span>
+                  <span>Crab Raid!</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={abuseBusy}
+                  onClick={() =>
+                    void runOwnerAbuse({
+                      eventId: 'winter-blizzard',
+                      label: '❄️ WINTER BLIZZARD!',
+                      mutation: 'winter'
+                    })
+                  }
+                  className="px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#0284c7] to-[#38bdf8] text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Snowflake className="w-4 h-4" />
+                  <span>❄️ Winter Blizzard</span>
+                </button>
                 <button
                   type="button"
                   disabled={abuseBusy}
@@ -2985,14 +3442,14 @@ export default function AdminCommandModal({
                       eventId: 'game-special',
                       label:
                         abuseScope === 'global'
-                          ? '👑 ALLA 22 SPEL SUPER-ABUSE!'
+                          ? `👑 ALLA ${MATH_GAME_CATALOG.length} SPEL SUPER-ABUSE!`
                           : `👑 ${(MATH_GAME_CATALOG.find((g) => g.slug === abuseTargetGame)?.title ?? 'SPEL').toUpperCase()} SUPER-ABUSE!`
                     })
                   }
-                  className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#facc15] via-[#f43f5e] to-[#a855f7] text-white text-xs font-black border border-[#fef08a] cursor-pointer flex items-center justify-center gap-2"
+                  className="px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#facc15] via-[#f43f5e] to-[#a855f7] text-white text-xs font-black border border-[#fef08a] cursor-pointer flex items-center justify-center gap-2"
                 >
                   <Crown className="w-4 h-4 text-[#fef08a]" />
-                  <span>👑 Starta Super-Abuse</span>
+                  <span>👑 Super-Abuse</span>
                 </button>
               </div>
             </div>

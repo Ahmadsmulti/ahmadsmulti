@@ -15,6 +15,7 @@ import GiftPlayersModal from './mathGames/GiftPlayersModal';
 import FriendsModal from './mathGames/FriendsModal';
 import HelpModal from './mathGames/HelpModal';
 import RobloxChatBox from './mathGames/RobloxChatBox';
+import { getSeasonalTheme } from './mathGames/holidayTheme3d';
 import {
   fetchActiveServers,
   fetchHelpRequests,
@@ -23,6 +24,7 @@ import {
   logoutAccount,
   openAccountSwitcher,
   parseRoomSlug,
+  setActiveGameSlugForAlerts,
   setServerCode,
   useAuthSession,
   useFriendsDirectory,
@@ -131,6 +133,11 @@ export default function MathFrontPage({
   useEffect(() => {
     setServerInput(currentServerCode);
   }, [currentServerCode]);
+
+  useEffect(() => {
+    setActiveGameSlugForAlerts(activeMathGame?.slug ?? null);
+    return () => setActiveGameSlugForAlerts(null);
+  }, [activeMathGame]);
 
   useEffect(() => {
     if (username) {
@@ -933,9 +940,16 @@ export default function MathFrontPage({
                 {/* All 12 Original Built-In Multiplication Games + Famous Classic Editions */}
                 <section className="bg-white rounded-xl p-5 sm:p-6 border border-[#d5e7f5] shadow-sm space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-lg sm:text-xl font-extrabold text-[#111827]">
-                      Spel
-                    </h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg sm:text-xl font-extrabold text-[#111827]">
+                        Spel
+                      </h2>
+                      {getSeasonalTheme().isSnowSeason && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#e0f2fe] border border-[#7dd3fc] text-[#0369a1] text-[11px] font-black">
+                          ❄️ Vinter &amp; Snötema
+                        </span>
+                      )}
+                    </div>
 
                     <div className="inline-flex items-center gap-1 p-1 bg-[#e8f4fc] rounded-lg">
                       {(

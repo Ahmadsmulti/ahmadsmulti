@@ -12,6 +12,7 @@ import pandaresortCoverImg from '../../assets/images/pandaresort_cover_179742701
 import mageCoverImg from '../../assets/images/mage_cover_1797427014876.jpg';
 import pacmanCoverImg from '../../assets/images/pacman_cover_1797427016737.jpg';
 import towerCoverImg from '../../assets/images/tower_cover_1797427016180.jpg';
+import stealBrainrotCoverImg from '../../assets/images/steal_brainrot_cover_1797588320760.jpg';
 
 function CoverArtworkFrame({
   src,
@@ -210,6 +211,18 @@ export function MathGameCover({ slug, title }: { slug: MathGameSlug; title: stri
           badgeBorder="#f97316"
           badgeText="#fdba74"
           promptTag="9 × 6 = 54"
+        />
+      );
+
+    case 'steal-brainrot-3x3':
+      return (
+        <CoverArtworkFrame
+          src={stealBrainrotCoverImg}
+          title={title}
+          badge="🧠 STEAL A BRAINROT"
+          badgeBorder="#d946ef"
+          badgeText="#f0abfc"
+          promptTag="NY! 1:1"
         />
       );
 

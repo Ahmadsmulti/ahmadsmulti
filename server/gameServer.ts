@@ -4,6 +4,13 @@ import path from 'path';
 import type http from 'http';
 import type { Express, Request, Response, NextFunction } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
+import {
+  TursoUserStore,
+  hashPasswordBcrypt,
+  isBcryptHash,
+  verifyPasswordAny,
+  type TursoUserRow
+} from './tursoDb';
 
 export interface GardenSavePayload {
   gold: number;
@@ -17,7 +24,7 @@ export interface GardenSavePayload {
   infiniteUnlocked?: boolean;
 }
 
-export const GARDEN_CROP_COUNT = 32;
+export const GARDEN_CROP_COUNT = 36;
 
 export type StaffRole = 'owner' | 'admin' | 'helper' | 'goliska_hattare' | 'player';
 
@@ -34,6 +41,21 @@ export interface HelpRequestRecord {
   resolvedAt?: string;
 }
 
+export interface StealSaveSlotPayload {
+  name: string;
+  mutation: string;
+  traits: string[];
+}
+
+export interface StealSavePayload {
+  cash: number;
+  rebirths: number;
+  speedLevel: number;
+  shieldLevel: number;
+  batLevel: number;
+  slots: StealSaveSlotPayload[];
+}
+
 export interface UserProgressSnapshot {
   coins: number;
   owned: string[];
@@ -48,6 +70,7 @@ export interface UserProgressSnapshot {
   speedBoost: boolean;
   noMathMode: boolean;
   gardenSave: GardenSavePayload;
+  stealSave?: StealSavePayload;
   bestScores: Record<string, number>;
   gameStats: Record<string, unknown>;
 }
@@ -157,7 +180,8 @@ export const GAME_MAX_SLOTS: Record<string, number> = {
   'snake-3x3': 1,
   'obby-3x3': 8,
   'speedescape-3x3': 8,
-  'flappy-3x3': 1
+  'flappy-3x3': 1,
+  'steal-brainrot-3x3': 6
 };
 
 export function getMaxSlotsForRoom(rawSlug: string | null | undefined): number {
@@ -173,7 +197,12 @@ export type AdminAbuseEventId =
   | 'lucky-shower'
   | 'super-chaos'
   | 'boss-event'
-  | 'game-special';
+  | 'game-special'
+  | 'taco-rain'
+  | 'crab-raid'
+  | 'winter-blizzard'
+  | 'mutation-frenzy'
+  | 'ahmad-snap';
 
 const VALID_ABUSE_EVENTS = new Set<string>([
   'disco-party',
@@ -181,7 +210,12 @@ const VALID_ABUSE_EVENTS = new Set<string>([
   'lucky-shower',
   'super-chaos',
   'boss-event',
-  'game-special'
+  'game-special',
+  'taco-rain',
+  'crab-raid',
+  'winter-blizzard',
+  'mutation-frenzy',
+  'ahmad-snap'
 ]);
 
 export interface OwnerAbuseEventRecord {
@@ -192,6 +226,10 @@ export interface OwnerAbuseEventRecord {
   targetSlug?: string;
   serverCode?: string;
   gameCmd?: string;
+  song?: string;
+  mutation?: string;
+  traits?: string[];
+  snapActivated?: boolean;
   durationSec: number;
   fromUsername: string;
   createdAt: number;
@@ -244,7 +282,12 @@ const VALID_GARDEN_MUTATIONS = new Set([
   'shocked',
   'rainbow',
   'meteor',
-  'cosmic'
+  'cosmic',
+  'winter',
+  'taco',
+  'crabbed',
+  'void',
+  'ahmad'
 ]);
 
 function sanitizeGardenPlots(
@@ -320,6 +363,14 @@ function defaultSnapshot(): UserProgressSnapshot {
       plots: [],
       rebirths: 0,
       infiniteUnlocked: false
+    },
+    stealSave: {
+      cash: 120,
+      rebirths: 0,
+      speedLevel: 0,
+      shieldLevel: 0,
+      batLevel: 0,
+      slots: []
     },
     bestScores: {},
     gameStats: {}
@@ -424,6 +475,38 @@ function sanitizeSnapshot(
       };
     }
 
+    if (r.stealSave && typeof r.stealSave === 'object') {
+      const st = r.stealSave as Record<string, unknown>;
+      const prev = base.stealSave ?? {
+        cash: 120,
+        rebirths: 0,
+        speedLevel: 0,
+        shieldLevel: 0,
+        batLevel: 0,
+        slots: []
+      };
+      const cleanSlots: StealSaveSlotPayload[] = Array.isArray(st.slots)
+        ? st.slots
+            .slice(0, 24)
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              name: typeof s.name === 'string' ? s.name.slice(0, 64) : 'Noobini Pizzanini',
+              mutation: typeof s.mutation === 'string' && s.mutation.length <= 24 ? s.mutation : 'none',
+              traits: Array.isArray(s.traits)
+                ? s.traits.filter((t): t is string => typeof t === 'string' && t.length <= 24).slice(0, 12)
+                : []
+            }))
+        : prev.slots;
+      base.stealSave = {
+        cash: clampNonNegInt(st.cash, 999_999_999_999, prev.cash),
+        rebirths: clampNonNegInt(st.rebirths, 1000, prev.rebirths),
+        speedLevel: clampNonNegInt(st.speedLevel, 250, prev.speedLevel),
+        shieldLevel: clampNonNegInt(st.shieldLevel, 250, prev.shieldLevel),
+        batLevel: clampNonNegInt(st.batLevel, 250, prev.batLevel),
+        slots: cleanSlots
+      };
+    }
+
     if (r.bestScores && typeof r.bestScores === 'object') {
       const cleanScores: Record<string, number> = {};
       for (const [k, v] of Object.entries(r.bestScores as Record<string, unknown>)) {
@@ -459,19 +542,12 @@ function sanitizeSnapshot(
   return base;
 }
 
-function hashPassword(password: string, salt: string): string {
-  return crypto.scryptSync(password, salt, 64).toString('hex');
+function hashPassword(password: string, _salt?: string): string {
+  return hashPasswordBcrypt(password);
 }
 
-function verifyPassword(password: string, salt: string, storedHex: string): boolean {
-  try {
-    const derived = crypto.scryptSync(password, salt, 64);
-    const stored = Buffer.from(storedHex, 'hex');
-    if (derived.length !== stored.length) return false;
-    return crypto.timingSafeEqual(derived, stored);
-  } catch {
-    return false;
-  }
+function verifyPassword(password: string, salt: string, storedHash: string): boolean {
+  return verifyPasswordAny(password, salt, storedHash);
 }
 
 function getEnvOwnerCredentials(): { username: string; password: string } | null {
@@ -598,6 +674,7 @@ function isTrustedCookieMutation(req: Request): boolean {
 
 export class GameAccountHub {
   private readonly dbPath: string;
+  private readonly turso: TursoUserStore;
   private db: UsersDatabaseFile;
   private sessions = new Map<string, AuthSession>();
   private wsClients = new Map<string, LiveWsClient>();
@@ -609,18 +686,118 @@ export class GameAccountHub {
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.dbPath = path.join(dataDir, 'users_db.json');
-    this.db = this.loadDb();
-    let changed = this.hydratePersistedSessions();
+    this.turso = new TursoUserStore(dataDir);
+    this.db = { users: {}, sessions: {} };
+  }
+
+  private toTursoRow(u: StoredUserRecord): TursoUserRow {
+    return {
+      usernameKey: u.usernameKey,
+      username: u.username,
+      salt: u.salt || '',
+      passwordHash: u.passwordHash,
+      isOwner: Boolean(u.isOwner),
+      role: u.role || 'player',
+      banned: Boolean(u.banned),
+      banReason: u.banReason,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+      snapshotJson: JSON.stringify(u.snapshot || defaultSnapshot()),
+      pendingGiftsJson: JSON.stringify(u.pendingGifts || []),
+      friendsJson: JSON.stringify(u.friends || []),
+      friendRequestsInJson: JSON.stringify(u.friendRequestsIn || []),
+      friendRequestsOutJson: JSON.stringify(u.friendRequestsOut || [])
+    };
+  }
+
+  private fromTursoRow(row: TursoUserRow): StoredUserRecord {
+    const isOwner = Boolean(row.isOwner);
+    const role = (row.role as StaffRole) || (isOwner ? 'owner' : 'player');
+    let parsedSnap: unknown = undefined;
+    try {
+      parsedSnap = JSON.parse(row.snapshotJson);
+    } catch {
+      parsedSnap = undefined;
+    }
+    const safeParseList = <T>(raw: string): T[] => {
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? (parsed as T[]) : [];
+      } catch {
+        return [];
+      }
+    };
+    return {
+      usernameKey: row.usernameKey,
+      username: row.username,
+      salt: row.salt || '',
+      passwordHash: row.passwordHash,
+      isOwner,
+      role,
+      banned: Boolean(row.banned),
+      banReason: row.banReason,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      snapshot: sanitizeSnapshot(parsedSnap, undefined, isOwner, role),
+      pendingGifts: safeParseList<GiftRecord>(row.pendingGiftsJson),
+      friends: safeParseList<string>(row.friendsJson),
+      friendRequestsIn: safeParseList<string>(row.friendRequestsInJson),
+      friendRequestsOut: safeParseList<string>(row.friendRequestsOutJson)
+    };
+  }
+
+  public async init(): Promise<void> {
+    await this.turso.initSchema();
+    const rows = await this.turso.loadAllUsers();
+
+    if (rows.length > 0) {
+      const usersMap: Record<string, StoredUserRecord> = {};
+      for (const r of rows) {
+        usersMap[r.usernameKey] = this.fromTursoRow(r);
+      }
+      this.db.users = usersMap;
+    } else {
+      // One-time migration from legacy JSON file if it exists
+      const legacy = this.loadLegacyJsonDb();
+      this.db.users = legacy.users || {};
+      for (const u of Object.values(this.db.users)) {
+        await this.turso.upsertUser(this.toTursoRow(u));
+      }
+      if (legacy.ownerRotatedEnvFingerprint) {
+        await this.turso.setMeta('ownerRotatedEnvFingerprint', legacy.ownerRotatedEnvFingerprint);
+      }
+    }
+
+    const rotatedMeta = await this.turso.getMeta('ownerRotatedEnvFingerprint');
+    if (rotatedMeta) {
+      this.db.ownerRotatedEnvFingerprint = rotatedMeta;
+    }
+
     if (this.db.ownerRotatedEnvFingerprint === 'pending') {
       const envOwner = getEnvOwnerCredentials();
       if (envOwner) {
         this.db.ownerRotatedEnvFingerprint = getEnvOwnerFingerprint(envOwner);
-        changed = true;
+        await this.turso.setMeta('ownerRotatedEnvFingerprint', this.db.ownerRotatedEnvFingerprint);
       }
     }
-    if (changed) {
-      this.persistDb();
+
+    const validSessions = await this.turso.loadValidSessions(Date.now());
+    this.sessions.clear();
+    this.db.sessions = {};
+    for (const s of validSessions) {
+      const u = this.db.users[s.usernameKey];
+      if (u && !u.banned) {
+        const sess: AuthSession = { usernameKey: s.usernameKey, expiresAt: s.expiresAt };
+        this.sessions.set(s.tokenHash, sess);
+        this.db.sessions[s.tokenHash] = sess;
+      } else {
+        void this.turso.deleteSession(s.tokenHash).catch(() => {});
+      }
     }
+
+    console.log(
+      `[Turso Auth] ${this.turso.isRemoteTurso ? 'Connected to TURSO_DATABASE_URL' : 'Using local libSQL file (set TURSO_DATABASE_URL for cloud Turso)'} — ${Object.keys(this.db.users).length} users loaded.`
+    );
   }
 
   private resolveUserRole(user: StoredUserRecord): StaffRole {
@@ -647,7 +824,7 @@ export class GameAccountHub {
     }
   }
 
-  private loadDb(): UsersDatabaseFile {
+  private loadLegacyJsonDb(): UsersDatabaseFile {
     try {
       if (fs.existsSync(this.dbPath)) {
         const raw = fs.readFileSync(this.dbPath, 'utf-8');
@@ -657,15 +834,26 @@ export class GameAccountHub {
         }
       }
     } catch (err) {
-      console.error('Failed to read users_db.json:', err);
+      console.error('Failed to read legacy users_db.json:', err);
     }
     return { users: {} };
   }
 
+  private persistUser(user: StoredUserRecord): void {
+    void this.turso.upsertUser(this.toTursoRow(user)).catch((err) => {
+      console.error('Turso user save failed:', err);
+    });
+  }
+
   private persistDb(): void {
-    const tmpPath = `${this.dbPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.db, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, this.dbPath);
+    for (const u of Object.values(this.db.users)) {
+      this.persistUser(u);
+    }
+    if (this.db.ownerRotatedEnvFingerprint) {
+      void this.turso
+        .setMeta('ownerRotatedEnvFingerprint', this.db.ownerRotatedEnvFingerprint)
+        .catch(() => {});
+    }
   }
 
   private isEnvOwnerActive(): boolean {
@@ -733,12 +921,15 @@ export class GameAccountHub {
         const oldHash = userSessions[i][0];
         this.sessions.delete(oldHash);
         delete this.db.sessions[oldHash];
+        void this.turso.deleteSession(oldHash).catch(() => {});
       }
     }
 
     this.sessions.set(tokenHash, session);
     this.db.sessions[tokenHash] = session;
-    this.persistDb();
+    void this.turso.saveSession(tokenHash, usernameKey, session.expiresAt).catch((err) => {
+      console.error('Turso saveSession failed:', err);
+    });
     return token;
   }
 
@@ -747,35 +938,27 @@ export class GameAccountHub {
     const trimmed = token.trim();
     if (!trimmed) return;
     const tokenHash = hashSessionToken(trimmed);
-    const hadInMem = this.sessions.delete(tokenHash);
-    const hadInDb = Boolean(this.db.sessions && this.db.sessions[tokenHash]);
-    if (this.db.sessions && hadInDb) {
+    this.sessions.delete(tokenHash);
+    if (this.db.sessions && this.db.sessions[tokenHash]) {
       delete this.db.sessions[tokenHash];
     }
-    if (hadInMem || hadInDb) {
-      this.persistDb();
-    }
+    void this.turso.deleteSession(tokenHash).catch(() => {});
   }
 
   private revokeUserSessions(usernameKey: string): void {
-    let changed = false;
     for (const [tokHash, sess] of this.sessions.entries()) {
       if (sess.usernameKey === usernameKey) {
         this.sessions.delete(tokHash);
-        changed = true;
       }
     }
     if (this.db.sessions) {
       for (const [tokHash, sess] of Object.entries(this.db.sessions)) {
         if (sess.usernameKey === usernameKey) {
           delete this.db.sessions[tokHash];
-          changed = true;
         }
       }
     }
-    if (changed) {
-      this.persistDb();
-    }
+    void this.turso.deleteSessionsForUser(usernameKey).catch(() => {});
   }
 
   private resolveToken(token: string | undefined | null): StoredUserRecord | null {
@@ -790,8 +973,8 @@ export class GameAccountHub {
       this.sessions.delete(tokenHash);
       if (this.db.sessions && this.db.sessions[tokenHash]) {
         delete this.db.sessions[tokenHash];
-        this.persistDb();
       }
+      void this.turso.deleteSession(tokenHash).catch(() => {});
       return null;
     }
     const user = this.db.users[sess.usernameKey] ?? null;
@@ -802,7 +985,7 @@ export class GameAccountHub {
       if (this.db.sessions) {
         this.db.sessions[tokenHash] = sess;
       }
-      this.persistDb();
+      void this.turso.saveSession(tokenHash, sess.usernameKey, sess.expiresAt).catch(() => {});
     }
     return user;
   }
@@ -1383,7 +1566,7 @@ export class GameAccountHub {
       });
     });
 
-    app.post('/api/auth/register', (req: Request, res: Response) => {
+    const handleSignup = async (req: Request, res: Response) => {
       const rawName = String(req.body?.username || '').trim();
       const password = String(req.body?.password || '');
       if (!USERNAME_RE.test(rawName)) {
@@ -1404,14 +1587,14 @@ export class GameAccountHub {
         return;
       }
 
-      const salt = crypto.randomBytes(16).toString('hex');
       const now = new Date().toISOString();
       const record: StoredUserRecord = {
         usernameKey: key,
         username: rawName,
-        salt,
-        passwordHash: hashPassword(password, salt),
+        salt: '',
+        passwordHash: hashPassword(password),
         isOwner: false,
+        role: 'player',
         banned: false,
         createdAt: now,
         updatedAt: now,
@@ -1419,17 +1602,18 @@ export class GameAccountHub {
         pendingGifts: []
       };
       this.db.users[key] = record;
-      this.persistDb();
+      await this.turso.upsertUser(this.toTursoRow(record));
 
       const token = this.issueSession(key);
       setAuthCookie(req, res, token);
       res.status(201).json({
+        ok: true,
         token,
         user: this.publicUserPayload(record)
       });
-    });
+    };
 
-    app.post('/api/auth/login', (req: Request, res: Response) => {
+    const handleLogin = async (req: Request, res: Response) => {
       const rawName = String(req.body?.username || '').trim();
       const password = String(req.body?.password || '');
       if (this.isEnvOwnerActive() && matchesEnvOwner(rawName, password)) {
@@ -1437,6 +1621,7 @@ export class GameAccountHub {
         const token = this.issueSession(ownerRecord.usernameKey);
         setAuthCookie(req, res, token);
         res.json({
+          ok: true,
           token,
           user: this.publicUserPayload(ownerRecord)
         });
@@ -1456,13 +1641,27 @@ export class GameAccountHub {
         });
         return;
       }
+      // Transparently upgrade legacy scrypt hash to bcryptjs hash on login
+      if (!isBcryptHash(user.passwordHash)) {
+        user.salt = '';
+        user.passwordHash = hashPassword(password);
+        user.updatedAt = new Date().toISOString();
+        await this.turso.upsertUser(this.toTursoRow(user));
+      }
       const token = this.issueSession(key);
       setAuthCookie(req, res, token);
       res.json({
+        ok: true,
         token,
         user: this.publicUserPayload(user)
       });
-    });
+    };
+
+    app.post('/signup', handleSignup);
+    app.post('/api/auth/register', handleSignup);
+
+    app.post('/login', handleLogin);
+    app.post('/api/auth/login', handleLogin);
 
     app.post('/api/auth/logout', (req: Request, res: Response) => {
       const { token, source } = extractAuthFromRequest(req);
@@ -1485,12 +1684,16 @@ export class GameAccountHub {
       });
     });
 
-    app.post('/api/progress/save', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    app.post('/api/progress/save', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
       const user = req.authUser!;
       const role = this.resolveUserRole(user);
       user.snapshot = sanitizeSnapshot(req.body?.snapshot, user.snapshot, role === 'owner', role);
       user.updatedAt = new Date().toISOString();
-      this.persistDb();
+      try {
+        await this.turso.upsertUser(this.toTursoRow(user));
+      } catch (err) {
+        console.error('Turso progress save failed:', err);
+      }
       res.json({ ok: true, updatedAt: user.updatedAt, snapshot: user.snapshot });
     });
 
@@ -1928,11 +2131,15 @@ export class GameAccountHub {
         res.status(400).json({ error: 'Skriv ett meddelande att skicka.' });
         return;
       }
+      const rawTarget = typeof req.body?.targetSlug === 'string' ? req.body.targetSlug.trim() : '';
+      const targetSlug =
+        rawTarget && rawTarget !== 'all' && /^[a-z0-9-]{2,40}$/i.test(rawTarget) ? rawTarget : undefined;
       const packet = JSON.stringify({
         type: 'server:announcement',
         fromUsername: `👑 ${req.authUser!.username}`,
         senderRole: 'owner',
         message,
+        ...(targetSlug ? { targetSlug } : {}),
         createdAt: new Date().toISOString()
       });
       for (const c of this.wsClients.values()) {
@@ -1940,7 +2147,7 @@ export class GameAccountHub {
           c.ws.send(packet);
         }
       }
-      res.json({ ok: true });
+      res.json({ ok: true, targetSlug });
     });
 
     app.post('/api/owner/admin-abuse', requireAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
@@ -1963,6 +2170,19 @@ export class GameAccountHub {
         typeof req.body?.gameCmd === 'string' && /^[a-z0-9-]{2,40}$/i.test(req.body.gameCmd.trim())
           ? req.body.gameCmd.trim()
           : undefined;
+      const validSongs = new Set(['none', 'tacos', 'crab', 'disco', 'phonk', 'all']);
+      const rawSong = typeof req.body?.song === 'string' ? req.body.song.trim() : undefined;
+      const song = rawSong && validSongs.has(rawSong) ? rawSong : undefined;
+      const validMuts = new Set(['none', 'gold', 'rainbow', 'cosmic', 'winter', 'taco', 'crabbed', 'void', 'ahmad']);
+      const rawMutation = typeof req.body?.mutation === 'string' ? req.body.mutation.trim() : undefined;
+      const mutation = rawMutation && validMuts.has(rawMutation) ? rawMutation : undefined;
+      const validTraits = new Set(['taco', 'crab', 'winter', 'ahmad', 'galactic']);
+      const traits = Array.isArray(req.body?.traits)
+        ? req.body.traits
+            .filter((t: unknown): t is string => typeof t === 'string' && validTraits.has(t.trim()))
+            .slice(0, 5)
+        : undefined;
+      const snapActivated = Boolean(req.body?.snapActivated) || eventId === 'ahmad-snap';
       const durRaw = Number(req.body?.durationSec);
       const durationSec = Number.isFinite(durRaw) ? Math.max(8, Math.min(45, Math.round(durRaw))) : 22;
       const now = Date.now();
@@ -1974,6 +2194,10 @@ export class GameAccountHub {
         targetSlug,
         serverCode,
         gameCmd,
+        song,
+        mutation,
+        traits,
+        snapActivated,
         durationSec,
         fromUsername: req.authUser!.username,
         createdAt: now,
@@ -2041,12 +2265,16 @@ export class GameAccountHub {
         res.status(400).json({ error: 'Skriv ett meddelande att skicka.' });
         return;
       }
+      const rawTarget = typeof req.body?.targetSlug === 'string' ? req.body.targetSlug.trim() : '';
+      const targetSlug =
+        rawTarget && rawTarget !== 'all' && /^[a-z0-9-]{2,40}$/i.test(rawTarget) ? rawTarget : undefined;
       const badge = actorRole === 'owner' ? '👑' : '🛡️';
       const packet = JSON.stringify({
         type: 'server:announcement',
         fromUsername: `${badge} ${req.authUser!.username}`,
         senderRole: actorRole,
         message,
+        ...(targetSlug ? { targetSlug } : {}),
         createdAt: new Date().toISOString()
       });
       for (const c of this.wsClients.values()) {
@@ -2054,7 +2282,7 @@ export class GameAccountHub {
           c.ws.send(packet);
         }
       }
-      res.json({ ok: true });
+      res.json({ ok: true, targetSlug });
     });
 
     app.post('/api/staff/help-grant', requireAuth, requireStaff, (req: AuthenticatedRequest, res: Response) => {

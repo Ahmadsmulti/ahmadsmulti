@@ -22,7 +22,8 @@ export type MathGameSlug =
   | 'memory-3x3'
   | 'fishing-3x3'
   | 'tower-3x3'
-  | 'colorjump-3x3';
+  | 'colorjump-3x3'
+  | 'steal-brainrot-3x3';
 
 export type MathGameCategory = 'classic-math' | 'famous-edition';
 
@@ -302,6 +303,16 @@ export const MATH_GAME_CATALOG: MathGameMeta[] = [
     goalTip: 'Mål & Grejer: Hoppa upp till rätt svarsplattform innan neon-golvet stiger under dig. Samla stjärnfjädrar för dubbelhopp!',
     controls: 'A / D / Piltangenter · Mellanslag / W för höghopp · 1-3 snabbval',
     accentColor: '#e11d48'
+  },
+  {
+    slug: 'steal-brainrot-3x3',
+    title: 'Steal a Brainrot 3D',
+    category: 'classic-math',
+    categoryLabel: 'Äventyrsspel',
+    description: '1-till-1 Steal a Brainrot i 3D! Rött rullband, bas med cyan lasersköld, 3 rivalbaser att stjäla ifrån, Base Lock, Slap Bat, Rebirth & Ahmad-specials! Sällsynta Brainrots ger svårare gångertabell!',
+    goalTip: 'Mål & Grejer: Köp Brainrots från röda bandet eller smyg in i rivalernas baser och stjäl deras bästa (inklusive Ahmad-specials)! Ju ovanligare Brainrot desto svårare gångertabell får du lösa.',
+    controls: 'WASD / Piltangenter · E köpa/stjäla/låsa · F Slap Bat · Q Speed Coil · Mellanslag hoppa',
+    accentColor: '#ec4899'
   }
 ];
 
@@ -376,6 +387,93 @@ export function generateMathQuestion(
   if (!finalChoices.includes(answer)) {
     finalChoices[0] = answer;
   }
+
+  return {
+    a,
+    b,
+    answer,
+    choices: shuffleArray(finalChoices)
+  };
+}
+
+export type ScaledDifficultyTier = 'easy' | 'medium' | 'hard' | 'ultra';
+
+/**
+ * Generates a multiplication problem scaled directly to Brainrot / Seed rarity:
+ * - easy (Common / Bad): 1× to 5× (factors 1..6)
+ * - medium (Rare / Epic): 3× to 9× (factors 2..10)
+ * - hard (Legendary / Mythic / God): 7× to 12× (factors 4..12)
+ * - ultra (Secret / OG / Ahmad Custom): 11× to 22× (factors 6..15)
+ */
+export function generateScaledMathQuestion(
+  tier: ScaledDifficultyTier,
+  choiceCount = 4,
+  opts?: { avoidAnswer?: number }
+): MathQuestion {
+  const pool =
+    tier === 'easy'
+      ? [1, 2, 3, 4, 5]
+      : tier === 'medium'
+        ? [3, 4, 5, 6, 7, 8, 9]
+        : tier === 'hard'
+          ? [7, 8, 9, 10, 11, 12]
+          : [11, 12, 13, 14, 15, 16, 18, 20, 22];
+
+  const minOther = tier === 'easy' ? 1 : tier === 'medium' ? 2 : tier === 'hard' ? 4 : 6;
+  const maxOther = tier === 'easy' ? 6 : tier === 'medium' ? 10 : tier === 'hard' ? 12 : 15;
+
+  let table = pool[Math.floor(Math.random() * pool.length)];
+  let other = minOther + Math.floor(Math.random() * (maxOther - minOther + 1));
+
+  if (opts?.avoidAnswer !== undefined) {
+    for (let retry = 0; retry < 6 && table * other === opts.avoidAnswer; retry++) {
+      table = pool[Math.floor(Math.random() * pool.length)];
+      other = minOther + Math.floor(Math.random() * (maxOther - minOther + 1));
+    }
+  }
+
+  const swap = Math.random() < 0.45;
+  const a = swap ? other : table;
+  const b = swap ? table : other;
+  const answer = a * b;
+  const targetCount = Math.max(2, Math.floor(choiceCount));
+
+  const candidates = new Set<number>([answer]);
+  const offsets = shuffleArray([
+    answer + 2,
+    Math.max(1, answer - 2),
+    answer + table,
+    Math.max(1, answer - table),
+    (a + 1) * b,
+    Math.max(1, (a - 1) * b),
+    a * (b + 1),
+    Math.max(1, a * (b - 1)),
+    answer + 5,
+    Math.max(1, answer - 5),
+    answer + 10,
+    Math.max(1, answer - 10)
+  ]);
+
+  for (const val of offsets) {
+    if (candidates.size >= targetCount) break;
+    if (Number.isInteger(val) && val > 0 && val !== answer) {
+      candidates.add(val);
+    }
+  }
+
+  let step = 1;
+  while (candidates.size < targetCount) {
+    const up = answer + step;
+    if (!candidates.has(up)) candidates.add(up);
+    if (candidates.size < targetCount && answer - step > 0) {
+      const down = answer - step;
+      if (!candidates.has(down)) candidates.add(down);
+    }
+    step++;
+  }
+
+  const finalChoices = Array.from(candidates).slice(0, targetCount);
+  if (!finalChoices.includes(answer)) finalChoices[0] = answer;
 
   return {
     a,

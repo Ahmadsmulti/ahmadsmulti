@@ -468,35 +468,15 @@ const DEFAULT_CONFIG: AvatarConfig = {
 
 const DEFAULT_OWNED = AVATAR_SHOP_ITEMS.filter((i) => i.price === 0).map((i) => i.id);
 
-export const TAB_ACTIVE_USER_KEY = 'ahmad_tab_active_user_v1';
 let activeScopeUserCache: string | null = null;
 
 export function getActiveAccountScope(): string {
-  if (activeScopeUserCache) return activeScopeUserCache;
-  try {
-    const raw = sessionStorage.getItem(TAB_ACTIVE_USER_KEY);
-    if (raw && raw.trim()) {
-      activeScopeUserCache = raw.trim().toLowerCase();
-      return activeScopeUserCache;
-    }
-  } catch {
-    // Ignore sessionStorage errors
-  }
-  return 'guest';
+  return activeScopeUserCache || 'guest';
 }
 
 export function setActiveAccountScope(username: string | null): void {
-  const clean = username && username.trim() ? username.trim().toLowerCase() : 'guest';
+  const clean = username && username.trim() ? username.trim().toLowerCase() : null;
   activeScopeUserCache = clean;
-  try {
-    if (username && username.trim()) {
-      sessionStorage.setItem(TAB_ACTIVE_USER_KEY, clean);
-    } else {
-      sessionStorage.removeItem(TAB_ACTIVE_USER_KEY);
-    }
-  } catch {
-    // Ignore sessionStorage errors
-  }
 }
 
 export function scopedStorageKey(baseKey: string): string {

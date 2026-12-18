@@ -158,6 +158,15 @@ const IN_WORLD_STORES: Record<
       { icon: '🏡', name: 'Gäststugor & Pandapark', price: '220–550 🎍', desc: 'Höjer ditt resort till fler stjärnor och stor inkomst!' },
       { icon: '🏯', name: 'Zen-pagod', price: '1 400 🎍', desc: 'Mästerlig attraktion som maxar resortet till 5 stjärnor!' }
     ]
+  },
+  'steal-brainrot-3x3': {
+    storeName: 'Steal a Brainrot 3D — Bas & Uppgraderingar',
+    subtitle: 'Köp Brainrots från Röda Mattan (lätt tabell för Common, svårare tabell för Secret/OG/Ahmad!) eller stjäl från rivalers baser!',
+    items: [
+      { icon: '⚡', name: 'Speed Coil', price: '1 200+ $', desc: 'Spring snabbare när du stjäl från rivalernas baser!' },
+      { icon: '🏏', name: 'Tung Slap Bat', price: '800+ $', desc: 'Tryck F för att slå bort vakter och rivaler så de släpper stulna Brainrots!' },
+      { icon: '🛡️', name: 'Lasersköld & Rebirth', price: 'Gratis / 50K $', desc: 'Stå på Cyan Lock-plattan för 60s laserbarriär & Rebirth för 2×–5× intäkt!' }
+    ]
   }
 };
 
@@ -508,7 +517,7 @@ export default function MathGamePlayer({
               <span className="flex items-center gap-1 text-[#dc2626]">
                 <Heart className="w-4 h-4 fill-current" />
                 <span>
-                  {['garden-3x3', 'fishing-3x3', 'pandaresort-3x3', 'eggs-3x3', 'memory-3x3'].includes(game.slug) || (phase === 'PLAYING' && gameMode === 'practice')
+                  {['garden-3x3', 'fishing-3x3', 'pandaresort-3x3', 'eggs-3x3', 'memory-3x3', 'steal-brainrot-3x3'].includes(game.slug) || (phase === 'PLAYING' && gameMode === 'practice')
                     ? '∞ (Oändligt)'
                     : `Liv: ${lives}/${activeBoosts.extraLife ? 4 : 3}`}
                 </span>

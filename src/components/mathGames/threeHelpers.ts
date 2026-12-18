@@ -540,6 +540,11 @@ export interface ArticulatedHero {
   leftArm: THREE.Group;
   rightArm: THREE.Group;
   head: THREE.Group;
+  snapTimer?: number;
+}
+
+export function triggerHeroSnap(actor: ArticulatedHero): void {
+  actor.snapTimer = 1.15;
 }
 
 export function makeRobloxFaceTexture(
@@ -2604,10 +2609,10 @@ export function buildFlowerModel(
   petalColor: number,
   stage: number,
   isTree = false,
-  mutation: 'none' | 'wet' | 'gold' | 'frozen' | 'shocked' | 'rainbow' | 'meteor' | 'cosmic' = 'none',
+  mutation: GardenMutation = 'none',
   cropId?: string
 ): THREE.Group {
-  return buildGardenCropModel(cropId || 'carrot', petalColor, stage, isTree, mutation as GardenMutation);
+  return buildGardenCropModel(cropId || 'carrot', petalColor, stage, isTree, mutation);
 }
 
 /** Upgraded Composite 3D Monster Goblin with legs, clawed arms, club & tusks */
@@ -2670,7 +2675,7 @@ export function buildGoblinMonster(): THREE.Group {
   return g;
 }
 
-/** Animate articulated 3D character legs, arms & rotation smoothly */
+/** Animate articulated 3D character legs, arms, snap emote & rotation smoothly */
 export function animateThirdPersonHero(
   actor: ArticulatedHero,
   vx: number,
@@ -2690,7 +2695,6 @@ export function animateThirdPersonHero(
       actor.group.position.z = THREE.MathUtils.clamp(actor.group.position.z, -boundsLimit, boundsLimit);
     }
     const targetYaw = Math.atan2(vx, vz);
-    // Shortest angle interpolation
     let diff = targetYaw - actor.group.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -2706,6 +2710,19 @@ export function animateThirdPersonHero(
     actor.rightLeg.rotation.x = THREE.MathUtils.damp(actor.rightLeg.rotation.x, 0, 10, dt);
     actor.leftArm.rotation.x = THREE.MathUtils.damp(actor.leftArm.rotation.x, 0, 10, dt);
     actor.rightArm.rotation.x = THREE.MathUtils.damp(actor.rightArm.rotation.x, 0, 10, dt);
+  }
+
+  // Dramatic "THE AHMAD SNAP" hero pose!
+  if (actor.snapTimer && actor.snapTimer > 0) {
+    actor.snapTimer = Math.max(0, actor.snapTimer - dt);
+    const p = actor.snapTimer / 1.15;
+    // Right arm snaps high upward and slightly outward
+    actor.rightArm.rotation.x = -Math.PI * 0.88 * Math.sin(p * Math.PI);
+    actor.rightArm.rotation.z = -0.35 * Math.sin(p * Math.PI);
+    actor.head.rotation.z = 0.14 * Math.sin(p * Math.PI);
+  } else {
+    actor.rightArm.rotation.z = THREE.MathUtils.damp(actor.rightArm.rotation.z, 0, 10, dt);
+    actor.head.rotation.z = THREE.MathUtils.damp(actor.head.rotation.z, 0, 10, dt);
   }
 }
 
@@ -2770,6 +2787,7 @@ export function buildShopStall(
   pad.position.set(0, 0.06, 1.15);
 
   g.add(counter, roof, trim, sign, pad);
+  g.scale.setScalar(1.22);
   return g;
 }
 
@@ -2785,46 +2803,73 @@ export type BrainrotRarityTier =
   | 'cosmic'
   | 'og';
 
-export type BrainrotMutation = 'none' | 'gold' | 'diamond' | 'rainbow';
+export type BrainrotMutation =
+  | 'none'
+  | 'gold'
+  | 'diamond'
+  | 'rainbow'
+  | 'taco'
+  | 'crabbed'
+  | 'winter'
+  | 'ahmad';
 
-/** 3D Collectible Brainrot Figure for Escape Tsunami for Brainrots — Sculpted Named Silhouettes! */
+export type BrainrotTrait = 'taco' | 'crab' | 'winter' | 'ahmad' | 'galactic';
+
+/** 3D Collectible Brainrot Figure for Escape Tsunami & Steal a Brainrot — Enlarged 1:1 Sculpted Silhouettes! */
 export function buildBeachCreature(
   tier: BrainrotRarityTier,
   mutation: BrainrotMutation = 'none',
-  name?: string
+  name?: string,
+  traits: BrainrotTrait[] = []
 ): THREE.Group {
   const g = new THREE.Group();
 
   const tierPalette: Record<BrainrotRarityTier, { main: number; accent: number; scale: number }> = {
-    common: { main: 0xf97316, accent: 0xfef08a, scale: 0.94 },
-    uncommon: { main: 0x22c55e, accent: 0x86efac, scale: 1.0 },
-    rare: { main: 0x3b82f6, accent: 0xfacc15, scale: 1.06 },
-    epic: { main: 0xa855f7, accent: 0xf472b6, scale: 1.14 },
-    legendary: { main: 0x0284c7, accent: 0x38bdf8, scale: 1.22 },
-    mythic: { main: 0xf59e0b, accent: 0xef4444, scale: 1.3 },
-    secret: { main: 0x06b6d4, accent: 0xec4899, scale: 1.4 },
-    divine: { main: 0xe11d48, accent: 0xfde047, scale: 1.54 },
-    cosmic: { main: 0x6366f1, accent: 0x22d3ee, scale: 1.62 },
-    og: { main: 0xd946ef, accent: 0xfef08a, scale: 1.72 }
+    common: { main: 0xf97316, accent: 0xfef08a, scale: 1.12 },
+    uncommon: { main: 0x22c55e, accent: 0x86efac, scale: 1.2 },
+    rare: { main: 0x3b82f6, accent: 0xfacc15, scale: 1.28 },
+    epic: { main: 0xa855f7, accent: 0xf472b6, scale: 1.38 },
+    legendary: { main: 0x0284c7, accent: 0x38bdf8, scale: 1.48 },
+    mythic: { main: 0xf59e0b, accent: 0xef4444, scale: 1.58 },
+    secret: { main: 0x06b6d4, accent: 0xec4899, scale: 1.7 },
+    divine: { main: 0xe11d48, accent: 0xfde047, scale: 1.84 },
+    cosmic: { main: 0x6366f1, accent: 0x22d3ee, scale: 1.94 },
+    og: { main: 0xd946ef, accent: 0xfef08a, scale: 2.08 }
   };
 
   const pal = tierPalette[tier];
   const mainCol =
-    mutation === 'gold'
+    mutation === 'ahmad'
       ? 0xfacc15
-      : mutation === 'diamond'
-        ? 0x67e8f9
-        : mutation === 'rainbow'
-          ? 0xf472b6
-          : pal.main;
+      : mutation === 'taco'
+        ? 0xf59e0b
+        : mutation === 'crabbed'
+          ? 0xef4444
+          : mutation === 'winter'
+            ? 0xbae6fd
+            : mutation === 'gold'
+              ? 0xfacc15
+              : mutation === 'diamond'
+                ? 0x67e8f9
+                : mutation === 'rainbow'
+                  ? 0xf472b6
+                  : pal.main;
   const accentCol =
-    mutation === 'gold'
-      ? 0xfef08a
-      : mutation === 'diamond'
-        ? 0xe0f2fe
-        : mutation === 'rainbow'
-          ? 0x22d3ee
-          : pal.accent;
+    mutation === 'ahmad'
+      ? 0xec4899
+      : mutation === 'taco'
+        ? 0x22c55e
+        : mutation === 'crabbed'
+          ? 0xfde047
+          : mutation === 'winter'
+            ? 0xf8fafc
+            : mutation === 'gold'
+              ? 0xfef08a
+              : mutation === 'diamond'
+                ? 0xe0f2fe
+                : mutation === 'rainbow'
+                  ? 0x22d3ee
+                  : pal.accent;
 
   const isHighTier =
     tier === 'legendary' ||
@@ -3217,9 +3262,66 @@ export function buildBeachCreature(
     }
   }
 
+  // Custom Ahmad Signature Brainrots override/crown!
+  if (n.includes('ahmad')) {
+    const crownMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.1,
+      metalness: 0.78,
+      roughness: 0.2
+    });
+    const baseCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.3, 0.26, 8), crownMat);
+    baseCrown.position.set(0, 1.56, 0);
+    g.add(baseCrown);
+    for (let c = 0; c < 4; c++) {
+      const ang = (c / 4) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.26, 5), crownMat);
+      spike.position.set(Math.cos(ang) * 0.28, 1.76, Math.sin(ang) * 0.28);
+      g.add(spike);
+    }
+    const cape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.92, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xec4899, emissive: 0xbe185d, emissiveIntensity: 0.5 })
+    );
+    cape.position.set(0, 0.78, -0.46);
+    cape.rotation.x = 0.16;
+    g.add(cape);
+  }
+
+  // Orbiting Special Trait Props (Taco, Crab, Snowflake, Ahmad Gem, Galactic Orbit)
+  const effectiveTraits = new Set<BrainrotTrait>(traits);
+  if (mutation === 'taco') effectiveTraits.add('taco');
+  if (mutation === 'crabbed') effectiveTraits.add('crab');
+  if (mutation === 'winter') effectiveTraits.add('winter');
+  if (mutation === 'ahmad') effectiveTraits.add('ahmad');
+
+  let tIdx = 0;
+  effectiveTraits.forEach((tr) => {
+    const ang = (tIdx / Math.max(1, effectiveTraits.size)) * Math.PI * 2;
+    const rad = 0.78;
+    const prop =
+      tr === 'taco'
+        ? buildAbuseTacoMesh(0.55)
+        : tr === 'crab'
+          ? buildAbuseCrabMesh(0.48)
+          : tr === 'winter'
+            ? new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.2, 0),
+                new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 1.1 })
+              )
+            : new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.22, 0),
+                new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 1.4 })
+              );
+    prop.position.set(Math.cos(ang) * rad, 1.38 + (tIdx % 2) * 0.24, Math.sin(ang) * rad);
+    g.add(prop);
+    tIdx++;
+  });
+
   if (mutation !== 'none') {
     const aura = new THREE.Mesh(
-      new THREE.RingGeometry(0.68, 0.88, 22),
+      new THREE.RingGeometry(0.76, 1.02, 24),
       new THREE.MeshBasicMaterial({ color: accentCol, side: THREE.DoubleSide })
     );
     aura.rotation.x = -Math.PI / 2;
@@ -3229,6 +3331,73 @@ export function buildBeachCreature(
 
   g.scale.setScalar(pal.scale);
   return g;
+}
+
+/** 3D Golden-Shell Taco prop for "It's Raining Tacos" Admin Abuse */
+export function buildAbuseTacoMesh(scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const shell = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.44, 0.44, 0.22, 12, 1, false, 0, Math.PI),
+    new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.35, roughness: 0.45 })
+  );
+  shell.rotation.z = Math.PI / 2;
+  const meat = new THREE.Mesh(
+    new THREE.BoxGeometry(0.2, 0.16, 0.56),
+    new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 })
+  );
+  meat.position.y = 0.14;
+  const lettuce = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.1, 0.58),
+    new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.45 })
+  );
+  lettuce.position.y = 0.22;
+  const tomato = new THREE.Mesh(
+    new THREE.SphereGeometry(0.08, 8, 8),
+    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3 })
+  );
+  tomato.position.set(0, 0.28, 0.12);
+  g.add(shell, meat, lettuce, tomato);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/** 3D Dancing Red Crab prop for "Crab Raid" Admin Abuse */
+export function buildAbuseCrabMesh(scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.35, roughness: 0.35 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.26, 0.5), redMat);
+  body.position.y = 0.26;
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), eyeMat);
+  eyeL.position.set(-0.16, 0.48, 0.2);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.16;
+  const clawL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.28), redMat);
+  clawL.position.set(-0.46, 0.42, 0.26);
+  const clawR = clawL.clone();
+  clawR.position.x = 0.46;
+  for (let i = 0; i < 3; i++) {
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.06), redMat);
+    legL.position.set(-0.42, 0.12, -0.15 + i * 0.15);
+    legL.rotation.z = 0.45;
+    const legR = legL.clone();
+    legR.position.x = 0.42;
+    legR.rotation.z = -0.45;
+    g.add(legL, legR);
+  }
+  g.add(body, eyeL, eyeR, clawL, clawR);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/** 3D Expanding Golden-Rainbow Shockwave Ring for "The Ahmad Snap" */
+export function buildShockwaveRingMesh(): THREE.Mesh {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.0, 0.16, 10, 36),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95 })
+  );
+  ring.rotation.x = Math.PI / 2;
+  return ring;
 }
 
 /** Massive Glowing Zone Archway for Escape Tsunami Runway */

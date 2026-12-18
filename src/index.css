@@ -172,3 +172,50 @@ html, body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Admin Abuse Fullscreen Disco Spotlight Beams & Pulsing Frame */
+@keyframes discoSweepLeft {
+  0%, 100% {
+    transform: rotate(-28deg) scaleY(1.05);
+    opacity: 0.48;
+  }
+  50% {
+    transform: rotate(22deg) scaleY(1.15);
+    opacity: 0.72;
+  }
+}
+
+@keyframes discoSweepRight {
+  0%, 100% {
+    transform: rotate(26deg) scaleY(1.05);
+    opacity: 0.48;
+  }
+  50% {
+    transform: rotate(-24deg) scaleY(1.15);
+    opacity: 0.72;
+  }
+}
+
+@keyframes discoHueCycle {
+  0% {
+    filter: hue-rotate(0deg);
+  }
+  100% {
+    filter: hue-rotate(360deg);
+  }
+}
+
+.disco-beam-left {
+  transform-origin: top left;
+  animation: discoSweepLeft 2.4s ease-in-out infinite, discoHueCycle 4.2s linear infinite;
+}
+
+.disco-beam-right {
+  transform-origin: top right;
+  animation: discoSweepRight 2.1s ease-in-out infinite, discoHueCycle 3.6s linear infinite reverse;
+}
+
+.disco-color-cycle {
+  animation: discoHueCycle 3.2s linear infinite;
+}
+

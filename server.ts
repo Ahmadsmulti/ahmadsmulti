@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -781,6 +782,7 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   const accountHub = new GameAccountHub(path.join(__dirname, 'server', 'data'));
+  await accountHub.init();
   accountHub.registerRoutes(app);
 
   // Sanitized games catalog (NO URLs exposed anywhere) with pre-gzipped buffer cache

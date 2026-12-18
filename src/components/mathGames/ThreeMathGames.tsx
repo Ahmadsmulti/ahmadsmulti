@@ -3,12 +3,34 @@ import * as THREE from 'three';
 import {
   DIFFICULTY_SETTINGS,
   generateMathQuestion,
+  generateScaledMathQuestion,
   playSfx,
   type DifficultyLevel,
   type GameMode,
   type MathGameSlug,
-  type MathQuestion
+  type MathQuestion,
+  type ScaledDifficultyTier
 } from './mathQuestionEngine';
+import type { GardenMutation } from './gardenCropModels';
+export type { GardenMutation };
+import {
+  ADMIN_SONG_LABELS,
+  isAdminAudioUnlocked,
+  playSnapSound,
+  setAdminSongMuted,
+  startAdminSong,
+  stopAdminSong,
+  unlockAdminAudio,
+  type AdminSongId
+} from './adminAbuseAudio';
+import { createHolidayAtmosphere3D, getSeasonalTheme } from './holidayTheme3d';
+import {
+  buildStealBrainrotWorld,
+  STEAL_BRAINROT_CATALOG,
+  type StealBrainrotWorldHandle,
+  type StealPendingQuiz,
+  type StealStateSnapshot
+} from './stealBrainrot3d';
 import {
   addCoins,
   getCoins,
@@ -86,6 +108,10 @@ import {
   buildBirdModel,
   buildFlowerModel,
   animateThirdPersonHero,
+  triggerHeroSnap,
+  buildAbuseTacoMesh,
+  buildAbuseCrabMesh,
+  buildShockwaveRingMesh,
   buildSubwayTrain,
   buildHoverboardMesh,
   buildSubwayHurdle,
@@ -108,8 +134,10 @@ import {
   buildRoadblockBarrier,
   createRemotePlayerTracker,
   disposeObjectResources,
+  type ArticulatedHero,
   type BrainrotRarityTier,
-  type BrainrotMutation
+  type BrainrotMutation,
+  type BrainrotTrait
 } from './threeHelpers';
 import {
   makeTreeCollider,
@@ -166,8 +194,6 @@ export function formatMoneyDisplay(n: number, infiniteUnlocked?: boolean): strin
   return formatBigNumber(n);
 }
 
-export type GardenMutation = 'none' | 'wet' | 'frozen' | 'gold' | 'shocked' | 'rainbow' | 'meteor' | 'cosmic';
-
 export const GARDEN_MUTATION_INFO: Record<
   GardenMutation,
   { label: string; emoji: string; mult: number; badgeBg: string }
@@ -178,8 +204,13 @@ export const GARDEN_MUTATION_INFO: Record<
   gold: { label: 'Guld', emoji: '✨', mult: 10, badgeBg: '#ca8a04' },
   shocked: { label: 'Elektrisk', emoji: '⚡', mult: 15, badgeBg: '#7c3aed' },
   rainbow: { label: 'Regnbåge', emoji: '🌈', mult: 50, badgeBg: '#db2777' },
+  winter: { label: 'Snöfrost', emoji: '☃️', mult: 75, badgeBg: '#0284c7' },
   meteor: { label: 'Meteor', emoji: '☄️', mult: 100, badgeBg: '#b91c1c' },
-  cosmic: { label: 'Kosmisk', emoji: '🌌', mult: 250, badgeBg: '#4c1d95' }
+  taco: { label: 'Taco-Välsignad', emoji: '🌮', mult: 120, badgeBg: '#d97706' },
+  crabbed: { label: 'Krabb-Kaos', emoji: '🦀', mult: 150, badgeBg: '#dc2626' },
+  cosmic: { label: 'Kosmisk', emoji: '🌌', mult: 250, badgeBg: '#4c1d95' },
+  void: { label: 'Void-Mörker', emoji: '🕳️', mult: 350, badgeBg: '#312e81' },
+  ahmad: { label: 'AHMAD-VÄLSIGNAD', emoji: '👑', mult: 500, badgeBg: '#a21caf' }
 };
 
 export interface GardenCropDef {
@@ -225,7 +256,12 @@ export const GARDEN_CROPS: GardenCropDef[] = [
   { id: 'chronoapple', name: 'Krono-Äpple', emoji: '⏳', hex: 0xfde047, seedPrice: 1500000000000000, sellPrice: 6800000000000000, isTree: true },
   { id: 'singularityfig', name: 'Singularitets-Fikon', emoji: '🌀', hex: 0x818cf8, seedPrice: 25000000000000000, sellPrice: 120000000000000000 },
   { id: 'eternitypeach', name: 'Evighets-Persika', emoji: '🌟', hex: 0xf472b6, seedPrice: 300000000000000000, sellPrice: 1600000000000000000, isTree: true },
-  { id: 'omegastar', name: 'Omega Stjärnblomma', emoji: '💠', hex: 0x38bdf8, seedPrice: 5000000000000000000, sellPrice: 28000000000000000000 }
+  { id: 'omegastar', name: 'Omega Stjärnblomma', emoji: '💠', hex: 0x38bdf8, seedPrice: 5000000000000000000, sellPrice: 28000000000000000000 },
+  // 4 Custom Ahmad Showcase Crops (indices 32..35)
+  { id: 'ahmadapple', name: 'Ahmad Guld-Äpple', emoji: '👑🍏', hex: 0xfacc15, seedPrice: 750000, sellPrice: 3200000, isTree: true },
+  { id: 'ahmadmelon', name: 'Ahmad Kristall-Melon', emoji: '👑🍉', hex: 0x38bdf8, seedPrice: 18000000, sellPrice: 75000000 },
+  { id: 'ahmadbanana', name: 'Ahmad Kosmisk Banan', emoji: '👑🍌', hex: 0xfde047, seedPrice: 450000000, sellPrice: 2100000000 },
+  { id: 'ahmadstar', name: 'Ahmad Stjärn-Träd', emoji: '👑🌟', hex: 0xec4899, seedPrice: 8000000000000, sellPrice: 42000000000000, isTree: true }
 ];
 
 export type GardenPetKind =
@@ -392,7 +428,21 @@ function normalizeCropArray(arr: unknown, fallback: number[]): number[] {
 }
 
 function normalizePlotArray(arr: unknown): GardenPlotSave[] {
-  const validMuts = new Set<GardenMutation>(['none', 'wet', 'frozen', 'gold', 'shocked', 'rainbow', 'meteor', 'cosmic']);
+  const validMuts = new Set<GardenMutation>([
+    'none',
+    'wet',
+    'frozen',
+    'gold',
+    'shocked',
+    'rainbow',
+    'winter',
+    'meteor',
+    'taco',
+    'crabbed',
+    'cosmic',
+    'void',
+    'ahmad'
+  ]);
   return Array.from({ length: 10 }, (_, i) => {
     const raw = Array.isArray(arr) ? (arr[i] as Partial<GardenPlotSave> | undefined) : undefined;
     const plantIdx =
@@ -568,6 +618,8 @@ function getSkyColorForSlug(slug: MathGameSlug): number {
       return 0x0f172a;
     case 'colorjump-3x3':
       return 0x111827;
+    case 'steal-brainrot-3x3':
+      return 0x0f172a;
     default:
       return 0x0284c7;
   }
@@ -588,7 +640,8 @@ function isWalkableMapGame(slug: MathGameSlug): boolean {
     slug === 'spoinky-3x3' ||
     slug === 'fishing-3x3' ||
     slug === 'tower-3x3' ||
-    slug === 'colorjump-3x3'
+    slug === 'colorjump-3x3' ||
+    slug === 'steal-brainrot-3x3'
   );
 }
 
@@ -818,6 +871,39 @@ export default function ThreeMathGames({
   mageStoreRef.current = mageStoreOpen;
   const [mageStoreInfo, setMageStoreInfo] = useState({ hasWand: false, hasShield: false, hasBoots: false });
 
+  // Steal a Brainrot 3D HUD & Rarity-Scaled Multiplication State
+  const [stealHud, setStealHud] = useState<StealStateSnapshot | null>(null);
+  const [stealShopOpen, setStealShopOpen] = useState(false);
+  const stealShopRef = useRef(false);
+  stealShopRef.current = stealShopOpen;
+  const [stealQuiz, setStealQuiz] = useState<{
+    pending: StealPendingQuiz;
+    question: MathQuestion;
+  } | null>(null);
+  const stealQuizRef = useRef(stealQuiz);
+  stealQuizRef.current = stealQuiz;
+  const [activeAbuseSong, setActiveAbuseSong] = useState<AdminSongId>('none');
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => isAdminAudioUnlocked());
+  const [snapBanner, setSnapBanner] = useState(false);
+  const heroActorRef = useRef<ArticulatedHero | null>(null);
+  const seasonalTheme = getSeasonalTheme();
+
+  useEffect(() => {
+    setAdminSongMuted(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    if (!activeAbuse || activeAbuse.expiresAt <= Date.now()) {
+      stopAdminSong();
+      setActiveAbuseSong('none');
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setAudioUnlocked(isAdminAudioUnlocked());
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [activeAbuse]);
+
   const [rebirthConfirm, setRebirthConfirm] = useState<{
     title: string;
     subtitle: string;
@@ -906,7 +992,7 @@ export default function ThreeMathGames({
   });
 
   const anyModalOpen = Boolean(
-    gardenMath || gardenMenu || tsunamiMenu || blockyStoreOpen || mageStoreOpen || rebirthConfirm
+    gardenMath || gardenMenu || tsunamiMenu || blockyStoreOpen || mageStoreOpen || rebirthConfirm || stealShopOpen || stealQuiz
   );
   const anyModalOpenRef = useRef(false);
   anyModalOpenRef.current = anyModalOpen;
@@ -923,6 +1009,7 @@ export default function ThreeMathGames({
     const onScoreChange = (s: number, l: number, st: number) => onScoreChangePropRef.current(s, l, st);
     const onGameOver = (fs: number, cc: number) => onGameOverPropRef.current(fs, cc);
     const isMultiplayerRoom = getGameMaxSlots(slug) > 1;
+    heroActorRef.current = null;
     setContextLost(false);
     setFeedback(null);
     setProximityHint(null);
@@ -934,6 +1021,9 @@ export default function ThreeMathGames({
     setResortHud(null);
     setEggsHud(null);
     setMoreHud(null);
+    setStealHud(null);
+    setStealShopOpen(false);
+    setStealQuiz(null);
     setGardenMenu(null);
     setGardenMath(null);
     setGardenInputVal('');
@@ -1745,7 +1835,8 @@ export default function ThreeMathGames({
                     crop.hex,
                     gp.stage,
                     Boolean(crop.isTree),
-                    (gp.mutation || 'none') as GardenMutation
+                    (gp.mutation || 'none') as GardenMutation,
+                    crop.id
                   );
                   plant.position.set(b.x, 0.34, b.z);
                   scene.add(plant);
@@ -1814,7 +1905,7 @@ export default function ThreeMathGames({
         }
         if (st.stage > 0 && st.plantIdx >= 0) {
           const crop = GARDEN_CROPS[st.plantIdx] ?? GARDEN_CROPS[0];
-          const newModel = buildFlowerModel(crop.hex, st.stage, Boolean(crop.isTree), st.mutation);
+          const newModel = buildFlowerModel(crop.hex, st.stage, Boolean(crop.isTree), st.mutation, crop.id);
           newModel.position.set(st.x, 0.34, st.z);
           scene.add(newModel);
           st.model = newModel;
@@ -2355,22 +2446,35 @@ export default function ThreeMathGames({
           playSfx('win', mutedRef.current);
           return { ok: true, text: `👑 Maxade Trädgården (+100T guld / ∞, +50 av alla ${GARDEN_CROPS.length} frön, 11 djur & 10 verktyg)!` };
         }
-        if (cmd === 'garden-grow' || cmd === 'abuse-garden' || cmd.startsWith('abuse-')) {
+        if (cmd === 'garden-grow' || cmd === 'abuse-garden' || cmd === 'ahmadcrops' || cmd.startsWith('abuse-')) {
           weatherIdx = 6; // Cosmic Storm!
           weatherTimer = 28;
           const wNext = WEATHER_TYPES[weatherIdx];
-          setGardenWeather({ id: wNext.id, label: wNext.label, desc: '👑 OWNER ADMIN ABUSE · 100% Kosmisk Storm!' });
+          setGardenWeather({ id: wNext.id, label: wNext.label, desc: '👑 OWNER ADMIN ABUSE · AHMAD & KOSMISK STORM!' });
           scene.background = new THREE.Color(wNext.sky);
           if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(wNext.sky);
           (gardenSkyDome.material as THREE.MeshBasicMaterial).color.setHex(0x312e81);
 
-          const topCropIdx = GARDEN_CROPS.length - 1;
+          const curEv = activeAbuseRef.current;
+          const forcedMut: GardenMutation =
+            cmd === 'ahmadcrops' || curEv?.eventId === 'ahmad-snap' || curEv?.mutation === 'ahmad'
+              ? 'ahmad'
+              : curEv?.eventId === 'taco-rain' || curEv?.mutation === 'taco'
+                ? 'taco'
+                : curEv?.eventId === 'crab-raid' || curEv?.mutation === 'crabbed'
+                  ? 'crabbed'
+                  : curEv?.eventId === 'winter-blizzard' || curEv?.mutation === 'winter'
+                    ? 'winter'
+                    : 'cosmic';
+
           plotStates.forEach((st, idx) => {
-            if (st.stage === 0 || st.plantIdx < 0) {
-              st.plantIdx = topCropIdx;
+            if (cmd === 'ahmadcrops' || idx >= 6) {
+              st.plantIdx = 32 + (idx % 4); // Ahmad Custom Crops!
+            } else if (st.stage === 0 || st.plantIdx < 0) {
+              st.plantIdx = GARDEN_CROPS.length - 1;
             }
             st.stage = 3;
-            st.mutation = 'cosmic';
+            st.mutation = forcedMut;
             rebuildPlotVisual(idx);
             spawnSparks3D(_vec3.set(st.x, 1.2, st.z), 0xa855f7, 14);
           });
@@ -2383,8 +2487,14 @@ export default function ThreeMathGames({
             }));
           }
           playSfx('win', mutedRef.current);
-          setFeedback({ text: '👑 OWNER ADMIN ABUSE! Kosmisk Storm, +15 av alla frön & alla rutor Kosmisk ×250!', ok: true });
-          return { ok: true, text: '🌌 Alla 10 rutor är nu fullvuxna med KOSMISK mutation (×250) + Kosmisk Storm!' };
+          setFeedback({
+            text: `👑 OWNER ADMIN ABUSE! +15 av alla frön (inkl. Ahmad-grödor!) & ${GARDEN_MUTATION_INFO[forcedMut].emoji} ${GARDEN_MUTATION_INFO[forcedMut].label} ×${GARDEN_MUTATION_INFO[forcedMut].mult}!`,
+            ok: true
+          });
+          return {
+            ok: true,
+            text: `👑 Alla 10 rutor fullvuxna med ${GARDEN_MUTATION_INFO[forcedMut].label} (×${GARDEN_MUTATION_INFO[forcedMut].mult}) & Ahmad-frön!`
+          };
         }
         if (cmd === 'solve' && gardenMathRef.current) {
           completeGardenMathAction(gardenMathRef.current.action);
@@ -6496,10 +6606,14 @@ export default function ThreeMathGames({
         // OG Void (-156 to -178)
         ['Strawberry Elephant', -4.5, -163.0, 'og', 250000000, 62000000],
         ['Void Dragon', 2.0, -172.0, 'og', 950000000, 240000000],
-        // Abyssal Rift & Omega Trench (-178 to -225)
+        // Abyssal Rift & Omega Trench (-178 to -225) + Custom Ahmad Specials!
         ['Abyssal Kraken', -6.5, -186.0, 'og', 1400000000, 350000000],
         ['Omega Meowl', 6.5, -198.0, 'og', 2200000000, 560000000],
-        ['Omega Leviathan', 0.0, -216.0, 'og', 4500000000, 1200000000]
+        ['Omega Leviathan', 0.0, -216.0, 'og', 4500000000, 1200000000],
+        ['Ahmadini Supremeini', -8.0, -130.0, 'secret', 950000, 220000],
+        ['Ahmad Tacosini', 7.5, -144.0, 'divine', 42000000, 9800000],
+        ['Ahmadissimo Crabini', -5.5, -168.0, 'cosmic', 480000000, 115000000],
+        ['King Ahmad Robloxini', 0.0, -222.0, 'og', 9000000000, 2400000000]
       ];
 
       const creatures: BeachCreatureNode[] = rawSpecs.map(([name, cx, cz, tier, cVal, rate]) => {
@@ -6573,6 +6687,7 @@ export default function ThreeMathGames({
 
       // 3D Player Hero spawned at assigned Co-op Beach Base
       const hero = buildRobloxAvatar();
+      heroActorRef.current = hero;
       hero.group.position.set(basePos.x, 0, 10.2);
       hero.group.rotation.y = Math.PI;
       scene.add(hero.group);
@@ -7012,16 +7127,32 @@ export default function ThreeMathGames({
             (ped.ring.material as THREE.MeshBasicMaterial).color.setHex(0x4ade80);
             if (ped.creatureMesh) scene.remove(ped.creatureMesh);
             const tier: BrainrotRarityTier = i < 4 ? 'og' : i < 8 ? 'cosmic' : i % 2 === 0 ? 'divine' : 'secret';
-            const mut: BrainrotMutation = 'rainbow';
+            const curEv = activeAbuseRef.current;
+            const mut: BrainrotMutation =
+              curEv?.eventId === 'ahmad-snap' || curEv?.mutation === 'ahmad'
+                ? 'ahmad'
+                : curEv?.eventId === 'taco-rain' || curEv?.mutation === 'taco'
+                  ? 'taco'
+                  : curEv?.eventId === 'crab-raid' || curEv?.mutation === 'crabbed'
+                    ? 'crabbed'
+                    : curEv?.eventId === 'winter-blizzard' || curEv?.mutation === 'winter'
+                      ? 'winter'
+                      : 'rainbow';
+            const trs: BrainrotTrait[] =
+              curEv?.traits && curEv.traits.length > 0
+                ? (curEv.traits as BrainrotTrait[])
+                : curEv?.eventId === 'ahmad-snap'
+                  ? ['ahmad', 'taco', 'crab']
+                  : [];
             const name =
-              tier === 'og'
-                ? 'Strawberry Elephant OG'
-                : tier === 'cosmic'
-                  ? 'Cosmic Chimpanzini'
-                  : tier === 'divine'
-                    ? 'Dragon Cannelloni'
-                    : 'Garama & Madundung';
-            const cMesh = buildBeachCreature(tier, mut, name);
+              i % 4 === 0
+                ? 'King Ahmad Robloxini'
+                : i % 4 === 1
+                  ? 'Ahmadissimo Crabini'
+                  : i % 4 === 2
+                    ? 'Ahmad Tacosini'
+                    : 'Ahmadini Supremeini';
+            const cMesh = buildBeachCreature(tier, mut, name, trs);
             cMesh.position.set(ped.x, 0.25, ped.z);
             scene.add(cMesh);
             ped.creatureMesh = cMesh;
@@ -10262,6 +10393,200 @@ export default function ThreeMathGames({
       onGameAdmin = hooks.onGameAdmin;
       getPlayerPose = hooks.getPlayerPose;
       if (hooks.onQuestionSync) onQuestionSync = hooks.onQuestionSync;
+    } else if (slug === 'steal-brainrot-3x3') {
+      // =========================================================================
+      // 1-TO-1 STEAL A BRAINROT 3D (Red Carpet, Shields, Rival Bases, Slap Bat & Scaled Math)
+      // =========================================================================
+      const colliders: WorldCollider[] = [];
+      const stealHero = buildRobloxAvatar();
+      heroActorRef.current = stealHero;
+      stealHero.group.position.set(-17, 0.25, 22);
+      scene.add(stealHero.group);
+
+      const stealWorld = buildStealBrainrotWorld(scene, stealHero, colliders, maxAnisotropy, adminNoMathRef.current);
+      let heroY = 0;
+      let heroVy = 0;
+      let hudSyncTick = 0;
+
+      const finishStealQuiz = (quiz: StealPendingQuiz) => {
+        const msg = stealWorld.completeQuizSuccess(quiz);
+        score += quiz.mathTier === 'ultra' ? 120 : quiz.mathTier === 'hard' ? 70 : quiz.mathTier === 'medium' ? 40 : 20;
+        addCoins(quiz.mathTier === 'ultra' ? 12 : quiz.mathTier === 'hard' ? 8 : 4);
+        onScoreChange(score, lives, streak);
+        playSfx('win', mutedRef.current);
+        spawnSparks3D(_vec3.copy(stealHero.group.position).setY(1.6), 0xfacc15, 20);
+        setFeedback({ text: msg, ok: true });
+      };
+
+      onAnswerInput = (val) => {
+        const sq = stealQuizRef.current;
+        if (!sq) return;
+        if (adminNoMathRef.current || val === sq.question.answer) {
+          streak += 1;
+          correctCount += 1;
+          finishStealQuiz(sq.pending);
+          setStealQuiz(null);
+        } else {
+          streak = 0;
+          playSfx('wrong', mutedRef.current);
+          setFeedback({
+            text: `Fel! ${sq.question.a} × ${sq.question.b} = ${sq.question.answer}`,
+            ok: false
+          });
+          setStealQuiz({
+            pending: sq.pending,
+            question: generateScaledMathQuestion(sq.pending.mathTier, 4, { avoidAnswer: sq.question.answer })
+          });
+        }
+      };
+
+      onInteractAction = () => {
+        if (stealQuizRef.current || stealShopRef.current) return;
+        const res = stealWorld.tryInteract(stealHero.group.position);
+        if (!res) return;
+        if (res === 'shop') {
+          setStealShopOpen(true);
+        } else if (res === 'locked' || res === 'deposited') {
+          playSfx('win', mutedRef.current);
+          spawnSparks3D(_vec3.copy(stealHero.group.position).setY(1.6), 0x22d3ee, 18);
+        } else if (res === 'no-money' || res === 'no-space') {
+          playSfx('wrong', mutedRef.current);
+        } else {
+          // Rarity-scaled multiplication challenge!
+          setStealQuiz({
+            pending: res,
+            question: generateScaledMathQuestion(res.mathTier, 4)
+          });
+        }
+      };
+
+      onShopBuy = (item) => {
+        if (item === 'speed' || item === 'shield' || item === 'bat' || item === 'rebirth') {
+          const msg = stealWorld.buyUpgrade(item);
+          setFeedback({ text: msg, ok: !msg.startsWith('Behöver') && !msg.startsWith('Rebirth kostar') });
+          playSfx('win', mutedRef.current);
+          setStealHud(stealWorld.getSnapshot(stealHero.group.position));
+        }
+      };
+
+      onKeyAction = (k) => {
+        if (k === 'Escape') {
+          setStealShopOpen(false);
+          setStealQuiz(null);
+          return;
+        }
+        if (stealQuizRef.current) {
+          const num = Number(k);
+          const choices = stealQuizRef.current.question.choices;
+          if (num >= 1 && num <= choices.length) {
+            onAnswerInput(choices[num - 1]);
+          }
+          return;
+        }
+        const l = k.toLowerCase();
+        if (l === 'e') onInteractAction();
+        else if (l === 'f') {
+          const msg = stealWorld.trySlapBat(stealHero.group.position);
+          if (msg) {
+            playSfx('shoot', mutedRef.current);
+            setFeedback({ text: msg, ok: true });
+          }
+        } else if (l === 'b') {
+          setStealShopOpen((v) => !v);
+        } else if (l === ' ' && heroY <= 0.05) {
+          heroVy = 8.4;
+          playSfx('jump', mutedRef.current);
+        }
+      };
+
+      onGameAdmin = (cmd, arg) => {
+        if (cmd === 'game-money' || cmd === 'steal-cash') {
+          const amt = arg ?? 500000;
+          stealWorld.addCash(amt);
+          setStealHud(stealWorld.getSnapshot(stealHero.group.position));
+          playSfx('win', mutedRef.current);
+          return { ok: true, text: `💸 +$${formatBigNumber(amt)} i Steal a Brainrot!` };
+        }
+        if (cmd === 'solve' && stealQuizRef.current) {
+          finishStealQuiz(stealQuizRef.current.pending);
+          setStealQuiz(null);
+          return { ok: true, text: '👑 Admin löste multiplikationen!' };
+        }
+        if (cmd.startsWith('abuse-') || cmd === 'taco-rain' || cmd === 'crab-raid' || cmd === 'ahmad-snap') {
+          const curEv = activeAbuseRef.current;
+          const mut: BrainrotMutation =
+            cmd === 'taco-rain' || curEv?.mutation === 'taco'
+              ? 'taco'
+              : cmd === 'crab-raid' || curEv?.mutation === 'crabbed'
+                ? 'crabbed'
+                : 'ahmad';
+          const trs: BrainrotTrait[] =
+            curEv?.traits && curEv.traits.length > 0
+              ? (curEv.traits as BrainrotTrait[])
+              : ['ahmad', 'taco', 'crab'];
+          stealWorld.forceMutationAndTraits(mut, trs);
+          stealWorld.spawnAhmadAbuseDrop(mut, trs);
+          stealWorld.spawnAhmadAbuseDrop('ahmad', ['ahmad', 'taco', 'crab']);
+          stealWorld.addCash(250000);
+          setStealHud(stealWorld.getSnapshot(stealHero.group.position));
+          playSfx('win', mutedRef.current);
+          return { ok: true, text: `👑 AHMAD ABUSE! Special-Brainrots & [${mut.toUpperCase()}] mutationer släppta på rullbandet!` };
+        }
+        return null;
+      };
+
+      onUpdate = (dt, elapsed) => {
+        stealWorld.update(dt, elapsed, stealHero.group.position);
+
+        let vx = 0;
+        let vz = 0;
+        if (!stealShopRef.current && !stealQuizRef.current) {
+          let inX = 0;
+          let inZ = 0;
+          if (heldKeys.has('arrowleft') || heldKeys.has('a')) inX -= 1;
+          if (heldKeys.has('arrowright') || heldKeys.has('d')) inX += 1;
+          if (heldKeys.has('arrowup') || heldKeys.has('w')) inZ -= 1;
+          if (heldKeys.has('arrowdown') || heldKeys.has('s')) inZ += 1;
+
+          const snapNow = stealWorld.getSnapshot(stealHero.group.position);
+          const spd =
+            (7.8 + snapNow.speedLevel * 2.1) *
+            (snapNow.carryingName ? 0.86 : 1) *
+            (adminSpeedRef.current ? 1.55 : 1);
+
+          if (inX !== 0 || inZ !== 0) {
+            const len = Math.hypot(inX, inZ);
+            const yaw = getOrbitYaw();
+            const cosY = Math.cos(yaw);
+            const sinY = Math.sin(yaw);
+            vx = ((inX * cosY + inZ * sinY) / len) * spd;
+            vz = ((-inX * sinY + inZ * cosY) / len) * spd;
+          }
+        }
+
+        animateThirdPersonHero(stealHero, vx, vz, dt, elapsed, 36, colliders);
+        if (heroY > 0 || heroVy > 0) {
+          heroVy -= 22 * dt;
+          heroY = Math.max(0, heroY + heroVy * dt);
+          if (heroY === 0) heroVy = 0;
+          stealHero.group.position.y = 0.25 + heroY;
+        }
+
+        hudSyncTick += dt;
+        if (hudSyncTick >= 0.12) {
+          hudSyncTick = 0;
+          const snap = stealWorld.getSnapshot(stealHero.group.position);
+          setStealHud(snap);
+          setProximityHint(snap.prompt ? `${snap.prompt.title} — ${snap.prompt.subtitle}` : null);
+        }
+      };
+
+      getPlayerPose = () => ({
+        x: stealHero.group.position.x,
+        y: stealHero.group.position.y,
+        z: stealHero.group.position.z,
+        yaw: stealHero.group.rotation.y
+      });
     }
 
 
@@ -10351,6 +10676,7 @@ export default function ThreeMathGames({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (ended) return;
+      if (unlockAdminAudio()) setAudioUnlocked(true);
       if (rebirthConfirmRef.current) {
         if (e.key === 'Escape') setRebirthConfirm(null);
         return;
@@ -10379,6 +10705,7 @@ export default function ThreeMathGames({
     };
 
     const handleDomPointerDown = (ev: PointerEvent) => {
+      if (unlockAdminAudio()) setAudioUnlocked(true);
       if (!useRobloxCam) {
         onPointerDownScene(ev);
         return;
@@ -10464,9 +10791,48 @@ export default function ThreeMathGames({
       frameId = window.setTimeout(poll, 5);
     }
 
-    const abuseGlowLight = new THREE.PointLight(0xfacc15, 0, 55);
+    const abuseGlowLight = new THREE.PointLight(0xfacc15, 0, 58);
     abuseGlowLight.position.set(0, 12, 0);
     scene.add(abuseGlowLight);
+
+    const discoLightL = new THREE.PointLight(0xec4899, 0, 46);
+    discoLightL.position.set(-10, 9, -6);
+    scene.add(discoLightL);
+
+    const discoLightR = new THREE.PointLight(0x22d3ee, 0, 46);
+    discoLightR.position.set(10, 9, 6);
+    scene.add(discoLightR);
+
+    // Global Holiday Snow & Pine Tree + Admin Abuse 3D Pools (Falling Tacos, Dancing Crabs, Snap Shockwave!)
+    const holidayAtmos = createHolidayAtmosphere3D(scene, {
+      isSoftwareGl,
+      treePos: isWalkableMapGame(slug) ? [22, 0, -18] : undefined,
+      snowRadius: 42
+    });
+
+    const tacoPool: Array<{ mesh: THREE.Group; vx: number; vy: number; rot: number }> = [];
+    const crabPool: Array<{ mesh: THREE.Group; baseX: number; baseZ: number; phase: number }> = [];
+    for (let i = 0; i < (isSoftwareGl ? 6 : 14); i++) {
+      const t = buildAbuseTacoMesh(1.1);
+      t.visible = false;
+      t.position.set((Math.random() - 0.5) * 32, 8 + Math.random() * 14, (Math.random() - 0.5) * 32);
+      scene.add(t);
+      tacoPool.push({ mesh: t, vx: (Math.random() - 0.5) * 2.5, vy: 5 + Math.random() * 4, rot: 2 + Math.random() * 3 });
+    }
+    for (let i = 0; i < (isSoftwareGl ? 4 : 9); i++) {
+      const c = buildAbuseCrabMesh(1.15);
+      c.visible = false;
+      const bx = (Math.random() - 0.5) * 24;
+      const bz = (Math.random() - 0.5) * 24;
+      c.position.set(bx, 0.25, bz);
+      scene.add(c);
+      crabPool.push({ mesh: c, baseX: bx, baseZ: bz, phase: i * 0.9 });
+    }
+    const snapRing = buildShockwaveRingMesh();
+    snapRing.visible = false;
+    scene.add(snapRing);
+    let snapRingTimer = 0;
+    let shakeTimer = 0;
 
     let poseAccum = 0;
     let abuseSparkTick = 0;
@@ -10479,42 +10845,161 @@ export default function ThreeMathGames({
       const elapsed = clock.elapsedTime;
 
       const curAbuse = activeAbuseRef.current;
-      const abuseMatchesGame = Boolean(curAbuse && (curAbuse.targetSlug === 'global' || curAbuse.targetSlug === slug));
+      const abuseMatchesGame = Boolean(
+        curAbuse && (!curAbuse.targetSlug || curAbuse.targetSlug === 'global' || curAbuse.targetSlug === slug)
+      );
+
+      let showTacos = false;
+      let showCrabs = false;
+      let showBlizzard = false;
+      let doDisco = false;
+
       if (curAbuse && abuseMatchesGame) {
         if (curAbuse.id !== lastAbuseIdRef.current) {
           lastAbuseIdRef.current = curAbuse.id;
           const cmdToRun = curAbuse.gameCmd || `abuse-${slug.replace('-3x3', '')}`;
           adminExecPropRef.current?.current?.(cmdToRun);
-          if (curAbuse.eventId === 'lucky-shower') {
+          if (curAbuse.eventId === 'lucky-shower' || curAbuse.eventId === 'ahmad-snap') {
             addCoins(25);
           }
+          if (curAbuse.song && curAbuse.song !== 'none') {
+            startAdminSong(curAbuse.song as AdminSongId, mutedRef.current);
+            setActiveAbuseSong(curAbuse.song as AdminSongId);
+          } else if (curAbuse.eventId === 'taco-rain') {
+            startAdminSong('tacos', mutedRef.current);
+            setActiveAbuseSong('tacos');
+          } else if (curAbuse.eventId === 'crab-raid') {
+            startAdminSong('crab', mutedRef.current);
+            setActiveAbuseSong('crab');
+          } else if (curAbuse.eventId === 'ahmad-snap') {
+            startAdminSong('all', mutedRef.current);
+            setActiveAbuseSong('all');
+          } else if (curAbuse.eventId === 'disco-party') {
+            startAdminSong('disco', mutedRef.current);
+            setActiveAbuseSong('disco');
+          }
+
           const basePose = getPlayerPose();
+          if (curAbuse.eventId === 'ahmad-snap' || curAbuse.snapActivated) {
+            playSnapSound(mutedRef.current);
+            if (heroActorRef.current) triggerHeroSnap(heroActorRef.current);
+            snapRing.visible = true;
+            snapRing.position.set(basePose.x, basePose.y + 0.5, basePose.z);
+            snapRing.scale.setScalar(0.5);
+            snapRingTimer = 1.4;
+            shakeTimer = 1.6;
+            setSnapBanner(true);
+            window.setTimeout(() => setSnapBanner(false), 2600);
+          } else if (curAbuse.eventId === 'super-chaos' || curAbuse.eventId === 'crab-raid') {
+            shakeTimer = 0.85;
+          }
+
           spawnSparks3D(_vec3.set(basePose.x, basePose.y + 3, basePose.z), 0xfacc15, 28);
           spawnSparks3D(_vec3.set(basePose.x, basePose.y + 3.5, basePose.z), 0xc084fc, 22);
           playSfx('win', mutedRef.current);
         }
-        abuseGlowLight.intensity = 2.8;
-        if (curAbuse.eventId === 'cosmic-rain') {
+
+        const evId = curAbuse.eventId;
+        showTacos = evId === 'taco-rain' || evId === 'ahmad-snap';
+        showCrabs = evId === 'crab-raid' || evId === 'ahmad-snap';
+        showBlizzard = evId === 'winter-blizzard' || evId === 'ahmad-snap';
+        doDisco = evId === 'disco-party' || evId === 'super-chaos' || evId === 'ahmad-snap' || evId === 'game-special' || evId === 'cosmic-rain' || evId === 'lucky-shower';
+
+        const basePoseForLight = getPlayerPose();
+        abuseGlowLight.intensity = doDisco ? 4.4 : 3.2;
+        abuseGlowLight.position.set(basePoseForLight.x, basePoseForLight.y + 11, basePoseForLight.z);
+        discoLightL.intensity = 3.6;
+        discoLightR.intensity = 3.6;
+        discoLightL.position.set(
+          basePoseForLight.x + Math.cos(elapsed * 2.4) * 11,
+          basePoseForLight.y + 8,
+          basePoseForLight.z + Math.sin(elapsed * 2.4) * 11
+        );
+        discoLightR.position.set(
+          basePoseForLight.x + Math.cos(elapsed * 2.4 + Math.PI) * 11,
+          basePoseForLight.y + 8,
+          basePoseForLight.z + Math.sin(elapsed * 2.4 + Math.PI) * 11
+        );
+        discoLightL.color.setHSL((elapsed * 1.1) % 1, 0.98, 0.56);
+        discoLightR.color.setHSL((elapsed * 1.1 + 0.5) % 1, 0.98, 0.56);
+
+        if (evId === 'cosmic-rain') {
           abuseGlowLight.color.setHex(0xa855f7);
-        } else if (curAbuse.eventId === 'lucky-shower') {
+        } else if (evId === 'lucky-shower' || evId === 'taco-rain') {
           abuseGlowLight.color.setHex(0xfacc15);
+        } else if (evId === 'crab-raid') {
+          abuseGlowLight.color.setHex(0xef4444);
+        } else if (evId === 'winter-blizzard') {
+          abuseGlowLight.color.setHex(0x38bdf8);
         } else {
-          abuseGlowLight.color.setHSL((elapsed * 0.75) % 1, 0.95, 0.55);
+          abuseGlowLight.color.setHSL((elapsed * 1.6) % 1, 0.95, 0.58);
         }
         abuseSparkTick += dt;
-        if (abuseSparkTick >= 0.42) {
+        if (abuseSparkTick >= 0.34) {
           abuseSparkTick = 0;
-          const basePose = getPlayerPose();
-          const fxCol = curAbuse.eventId === 'cosmic-rain' ? 0xa855f7 : curAbuse.eventId === 'lucky-shower' ? 0xfacc15 : 0xec4899;
+          const fxCol =
+            evId === 'cosmic-rain'
+              ? 0xa855f7
+              : evId === 'lucky-shower' || evId === 'taco-rain'
+                ? 0xfacc15
+                : evId === 'crab-raid'
+                  ? 0xef4444
+                  : Math.random() > 0.5
+                    ? 0xec4899
+                    : 0x22d3ee;
           spawnSparks3D(
-            _vec3.set(basePose.x + (Math.random() - 0.5) * 10, basePose.y + 4.5, basePose.z + (Math.random() - 0.5) * 10),
+            _vec3.set(
+              basePoseForLight.x + (Math.random() - 0.5) * 12,
+              basePoseForLight.y + 4.8,
+              basePoseForLight.z + (Math.random() - 0.5) * 12
+            ),
             fxCol,
-            8
+            10
           );
         }
       } else {
         abuseGlowLight.intensity = 0;
+        discoLightL.intensity = 0;
+        discoLightR.intensity = 0;
       }
+
+      // Animate Admin Abuse 3D Pools & Snap Shockwave Ring
+      const poseForFx = getPlayerPose();
+      for (const t of tacoPool) {
+        t.mesh.visible = showTacos;
+        if (showTacos) {
+          t.mesh.position.y -= t.vy * dt;
+          t.mesh.position.x += t.vx * dt;
+          t.mesh.rotation.y += t.rot * dt;
+          t.mesh.rotation.x += dt * 1.5;
+          if (t.mesh.position.y < 0.2) {
+            t.mesh.position.set(
+              poseForFx.x + (Math.random() - 0.5) * 28,
+              14 + Math.random() * 8,
+              poseForFx.z + (Math.random() - 0.5) * 28
+            );
+          }
+        }
+      }
+      for (const c of crabPool) {
+        c.mesh.visible = showCrabs;
+        if (showCrabs) {
+          c.mesh.position.x = poseForFx.x * 0.4 + c.baseX + Math.sin(elapsed * 4 + c.phase) * 2.5;
+          c.mesh.position.z = poseForFx.z * 0.4 + c.baseZ;
+          c.mesh.position.y = 0.25 + Math.abs(Math.sin(elapsed * 8 + c.phase)) * 0.35;
+          c.mesh.rotation.y = Math.sin(elapsed * 3 + c.phase) * 0.4;
+        }
+      }
+      if (snapRingTimer > 0) {
+        snapRingTimer = Math.max(0, snapRingTimer - dt);
+        const prog = 1 - snapRingTimer / 1.4;
+        snapRing.scale.setScalar(0.6 + prog * 28);
+        (snapRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - prog);
+        if (snapRingTimer <= 0) snapRing.visible = false;
+      }
+
+      holidayAtmos.setBlizzardBoost(showBlizzard);
+      holidayAtmos.update(dt, elapsed, _vec3.set(poseForFx.x, poseForFx.y, poseForFx.z));
 
       if (!ended) {
         onUpdate(dt, elapsed);
@@ -10540,6 +11025,18 @@ export default function ThreeMathGames({
         }
         camera.position.copy(_orbitCamPos);
         camera.lookAt(_smoothLook);
+      }
+
+      // Dramatic Camera Shake & Disco Beat Bounce on Admin Abuse & The Ahmad Snap!
+      if (shakeTimer > 0) {
+        shakeTimer = Math.max(0, shakeTimer - dt);
+        const amp = Math.min(0.45, shakeTimer * 0.36);
+        camera.position.x += Math.sin(elapsed * 52) * amp;
+        camera.position.y += Math.cos(elapsed * 47) * amp * 0.7;
+      } else if (curAbuse && abuseMatchesGame && doDisco) {
+        const beat = Math.pow(Math.abs(Math.sin(elapsed * 8.2)), 4);
+        camera.position.y += beat * 0.08;
+        camera.position.x += Math.sin(elapsed * 16.4) * 0.04;
       }
 
       if (isMultiplayerRoom) {
@@ -10608,6 +11105,8 @@ export default function ThreeMathGames({
       sparkGeo.dispose();
       sparkMatCache.forEach((m) => m.dispose());
       sparkMatCache.clear();
+      holidayAtmos.dispose();
+      stopAdminSong();
       if (adminExecPropRef.current) {
         adminExecPropRef.current.current = null;
       }
@@ -10831,15 +11330,74 @@ export default function ThreeMathGames({
           </div>
         )}
 
+        {/* Screen Disco Lights, Laser Sweeps & Glowing Party Frame during Admin Abuse */}
+        {activeAbuse && (!activeAbuse.targetSlug || activeAbuse.targetSlug === 'global' || activeAbuse.targetSlug === slug) && (
+          <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
+            {/* Neon pulsing border glow */}
+            <div className="absolute inset-0 border-[4px] border-[#ec4899]/80 shadow-[inset_0_0_55px_rgba(236,72,153,0.45),inset_0_0_95px_rgba(56,189,248,0.35)] disco-color-cycle" />
+            {/* Left sweeping spotlight beam */}
+            <div
+              className="disco-beam-left absolute -top-24 -left-16 w-[48vw] h-[145vh]"
+              style={{
+                background:
+                  'conic-gradient(from 135deg at 10% 0%, transparent 0deg, rgba(236,72,153,0.34) 18deg, rgba(250,204,21,0.28) 32deg, transparent 52deg)'
+              }}
+            />
+            {/* Right sweeping spotlight beam */}
+            <div
+              className="disco-beam-right absolute -top-24 -right-16 w-[48vw] h-[145vh]"
+              style={{
+                background:
+                  'conic-gradient(from 205deg at 90% 0%, transparent 0deg, rgba(56,189,248,0.36) 18deg, rgba(168,85,247,0.3) 34deg, transparent 54deg)'
+              }}
+            />
+            {/* Ambient corner glow orbs */}
+            <div
+              className="disco-color-cycle absolute -bottom-24 -left-24 w-72 h-72 rounded-full opacity-45"
+              style={{ background: 'radial-gradient(circle, rgba(250,204,21,0.55), transparent 70%)' }}
+            />
+            <div
+              className="disco-color-cycle absolute -bottom-24 -right-24 w-72 h-72 rounded-full opacity-45"
+              style={{ background: 'radial-gradient(circle, rgba(168,85,247,0.55), transparent 70%)' }}
+            />
+          </div>
+        )}
+
         {/* Active Owner Admin Abuse Live Spectacle Banner */}
-        {activeAbuse && (activeAbuse.targetSlug === 'global' || activeAbuse.targetSlug === slug) && (
-          <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#7e22ce]/95 via-[#db2777]/95 to-[#f59e0b]/95 border-2 border-[#fde047] shadow-2xl text-center animate-pulse">
-            <div className="text-[11px] font-black text-[#fef08a] tracking-wide">
-              👑 OWNER ADMIN ABUSE · {activeAbuse.label}
+        {activeAbuse && (!activeAbuse.targetSlug || activeAbuse.targetSlug === 'global' || activeAbuse.targetSlug === slug) && (
+          <div className="pointer-events-auto absolute bottom-12 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#7e22ce]/95 via-[#db2777]/95 to-[#f59e0b]/95 border-2 border-[#fde047] shadow-2xl text-center flex flex-wrap items-center justify-center gap-2.5 max-w-[92%]">
+            <div>
+              <div className="text-[11px] font-black text-[#fef08a] tracking-wide">
+                👑 OWNER ADMIN ABUSE · {activeAbuse.label}
+              </div>
+              <div className="text-[10px] font-bold text-white/95">
+                Startad av 👑 {activeAbuse.fromUsername} · Disco &amp; Musik Live!
+              </div>
             </div>
-            <div className="text-[10px] font-bold text-white/95">
-              Startad av 👑 {activeAbuse.fromUsername} · Aktiv för alla i rummet!
-            </div>
+            {(!audioUnlocked || activeAbuseSong === 'none' || muted) && (
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAdminAudio();
+                  setAudioUnlocked(true);
+                  const chosenSong: AdminSongId =
+                    (activeAbuse.song && activeAbuse.song !== 'none'
+                      ? (activeAbuse.song as AdminSongId)
+                      : activeAbuse.eventId === 'taco-rain'
+                        ? 'tacos'
+                        : activeAbuse.eventId === 'crab-raid'
+                          ? 'crab'
+                          : activeAbuse.eventId === 'ahmad-snap'
+                            ? 'all'
+                            : 'disco');
+                  startAdminSong(chosenSong, false);
+                  setActiveAbuseSong(chosenSong);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#facc15] hover:bg-[#fde047] text-[#0f172a] text-[10px] font-black cursor-pointer shadow whitespace-nowrap"
+              >
+                🔊 Spela Musik
+              </button>
+            )}
           </div>
         )}
 
@@ -11057,6 +11615,52 @@ export default function ThreeMathGames({
           </div>
         )}
 
+        {/* Seasonal Winter Badge + Active Admin Abuse Music Badge */}
+        {(seasonalTheme.isSnowSeason || activeAbuseSong !== 'none') && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap gap-1.5">
+            {seasonalTheme.isSnowSeason && (
+              <span className="px-2.5 py-1 rounded-lg bg-[#0f172a]/85 border border-[#7dd3fc] text-[#e0f2fe] text-[10px] font-black shadow">
+                {seasonalTheme.emoji} {seasonalTheme.label}
+              </span>
+            )}
+            {activeAbuseSong !== 'none' && (
+              <span className="px-2.5 py-1 rounded-lg bg-[#701a75]/90 border border-[#f472b6] text-white text-[10px] font-black shadow animate-pulse">
+                🎵 {ADMIN_SONG_LABELS[activeAbuseSong]}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* THE AHMAD SNAP Dramatic Top Banner */}
+        {snapBanner && (
+          <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 px-6 py-2.5 rounded-2xl bg-gradient-to-r from-[#facc15] via-[#ec4899] to-[#7c3aed] border-2 border-white text-white shadow-2xl text-center animate-bounce">
+            <div className="text-sm font-black tracking-wide">🫰 THE AHMAD SNAP!</div>
+            <div className="text-[11px] font-bold">ALLA EVENT AKTIVERADE · TACOS, KRABBOR, SNÖ &amp; AHMAD-MUTATION!</div>
+          </div>
+        )}
+
+        {/* Steal a Brainrot 3D HUD */}
+        {slug === 'steal-brainrot-3x3' && stealHud && (
+          <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-1 bg-[#0f172a]/92 border-2 border-[#ec4899] rounded-xl px-3 py-2 text-white shadow-xl max-w-[260px]">
+            <div className="flex items-center gap-2 text-xs font-black">
+              <span className="text-[#4ade80]">💵 ${formatBigNumber(stealHud.cash)}</span>
+              <span className="text-[#fde047]">+{formatBigNumber(stealHud.incomePerSec)}/s</span>
+            </div>
+            <div className="text-[10px] font-bold text-[#fbcfe8]">
+              🔒 Sköld: {stealHud.lockTimer > 0 ? `${Math.ceil(stealHud.lockTimer)}s` : 'ÖPPEN!'} ·
+              Bas: {stealHud.occupiedSlots}/{stealHud.maxSlots} · R{stealHud.rebirths}
+            </div>
+            {stealHud.carryingName && (
+              <div className="px-2 py-0.5 rounded bg-[#be185d] text-white text-[10px] font-black animate-pulse">
+                🎒 Bär: {stealHud.carryingName} — Spring hem!
+              </div>
+            )}
+            {stealHud.alertBanner && (
+              <div className="text-[10px] font-black text-[#fde047]">{stealHud.alertBanner}</div>
+            )}
+          </div>
+        )}
+
         {/* More 3D Games Live HUD (Memory, Fiske, Tornförsvar, Färghopp) */}
         {moreHud && (slug === 'memory-3x3' || slug === 'fishing-3x3' || slug === 'tower-3x3' || slug === 'colorjump-3x3') && (
           <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-1 bg-[#0f172a]/90 border border-[#38bdf8] rounded-xl px-3 py-2 text-white shadow-lg max-w-[245px]">
@@ -11099,7 +11703,7 @@ export default function ThreeMathGames({
               slug === 'tower-3x3' ||
               slug === 'colorjump-3x3';
 
-            if (noMathMode && slug !== 'garden-3x3' && slug !== 'tsunami-3x3') {
+            if (noMathMode && slug !== 'garden-3x3' && slug !== 'tsunami-3x3' && slug !== 'steal-brainrot-3x3') {
               return (
                 <div className="px-5 py-1.5 rounded-xl bg-[#0f172a]/90 border-2 border-[#eec45f] shadow-lg text-white text-lg font-black">
                   👑 FRI FRÅN MULTIPLIKATION!
@@ -11167,7 +11771,7 @@ export default function ThreeMathGames({
               );
             }
 
-            if (slug !== 'garden-3x3' && slug !== 'tsunami-3x3') {
+            if (slug !== 'garden-3x3' && slug !== 'tsunami-3x3' && slug !== 'steal-brainrot-3x3') {
               return (
                 <div className="px-6 py-2 rounded-xl bg-[#0f172a]/90 border-2 border-[#eec45f] shadow-lg text-white text-2xl sm:text-3xl font-black tracking-tight tabular-nums">
                   {question.a} × {question.b} = ?
@@ -12038,6 +12642,137 @@ export default function ThreeMathGames({
           </div>
         )}
 
+        {/* STEAL A BRAINROT RARITY-SCALED MULTIPLICATION QUIZ */}
+        {slug === 'steal-brainrot-3x3' && stealQuiz && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0f172a]/75 p-3">
+            <div className="w-full max-w-md rounded-2xl bg-white border-4 border-[#ec4899] shadow-2xl p-5 space-y-4 text-center">
+              <div className="space-y-1">
+                <span
+                  className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                    stealQuiz.pending.mathTier === 'ultra'
+                      ? 'bg-[#701a75] text-white'
+                      : stealQuiz.pending.mathTier === 'hard'
+                        ? 'bg-[#dc2626] text-white'
+                        : stealQuiz.pending.mathTier === 'medium'
+                          ? 'bg-[#d97706] text-white'
+                          : 'bg-[#16a34a] text-white'
+                  }`}
+                >
+                  {stealQuiz.pending.mathTier === 'ultra'
+                    ? '🔥 ULTRA-SVÅR GÅNGERTABELL (11×–22×)'
+                    : stealQuiz.pending.mathTier === 'hard'
+                      ? '⚡ SVÅR GÅNGERTABELL (7×–12×)'
+                      : stealQuiz.pending.mathTier === 'medium'
+                        ? '📘 MEDEL GÅNGERTABELL (3×–9×)'
+                        : '🌱 LÄTT GÅNGERTABELL (1×–5×)'}
+                </span>
+                <div className="text-sm font-black text-[#0f172a]">
+                  {stealQuiz.pending.actionKind === 'steal-rival' ? '🦊 Stjäl' : '🛒 Köp'} {stealQuiz.pending.item.name}
+                </div>
+                <div className="py-2 text-4xl font-black text-[#0f172a] tabular-nums">
+                  {stealQuiz.question.a} × {stealQuiz.question.b} = ?
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {stealQuiz.question.choices.map((c, idx) => (
+                  <button
+                    key={`${c}-${idx}`}
+                    type="button"
+                    onClick={() => sendAnswer(c)}
+                    className="py-3 rounded-xl bg-[#be185d] hover:bg-[#9d174d] text-white font-black text-xl shadow cursor-pointer"
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setStealQuiz(null)}
+                className="px-4 py-1.5 rounded-lg bg-[#e2e8f0] text-[#334155] text-xs font-bold cursor-pointer"
+              >
+                Avbryt (Esc)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEAL A BRAINROT UPGRADE SHOP & REBIRTH MODAL */}
+        {slug === 'steal-brainrot-3x3' && stealShopOpen && stealHud && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0f172a]/70 p-3">
+            <div className="w-full max-w-md rounded-2xl bg-white border-4 border-[#ec4899] shadow-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between border-b border-[#e2e8f0] pb-2">
+                <div>
+                  <h3 className="text-base font-black text-[#831843]">🏪 Steal Butik &amp; Rebirth</h3>
+                  <p className="text-xs font-bold text-[#16a34a]">
+                    💵 ${formatBigNumber(stealHud.cash)} · +{formatBigNumber(stealHud.incomePerSec)}/s
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStealShopOpen(false)}
+                  className="px-2.5 py-1 rounded bg-[#f1f5f9] text-xs font-bold text-[#334155] cursor-pointer"
+                >
+                  Stäng (Esc)
+                </button>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded-xl bg-[#fdf2f8] border border-[#fbcfe8] px-3 py-2">
+                  <div>
+                    <div className="text-xs font-black text-[#0f172a]">⚡ Speed Coil (Lv {stealHud.speedLevel})</div>
+                    <div className="text-[11px] font-semibold text-[#475569]">Spring snabbare hem med stulna Brainrots!</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendShopBuy('speed')}
+                    className="px-3 py-1.5 rounded-lg bg-[#ec4899] text-white text-xs font-black cursor-pointer"
+                  >
+                    ${formatBigNumber(400 * Math.pow(3, stealHud.speedLevel))}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between rounded-xl bg-[#ecfeff] border border-[#a5f3fc] px-3 py-2">
+                  <div>
+                    <div className="text-xs font-black text-[#0f172a]">🛡️ Lasersköld Pro (Lv {stealHud.shieldLevel})</div>
+                    <div className="text-[11px] font-semibold text-[#475569]">+20s längre Base Lock ({60 + stealHud.shieldLevel * 20}s)</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendShopBuy('shield')}
+                    className="px-3 py-1.5 rounded-lg bg-[#0891b2] text-white text-xs font-black cursor-pointer"
+                  >
+                    ${formatBigNumber(650 * Math.pow(3, stealHud.shieldLevel))}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between rounded-xl bg-[#fffbeb] border border-[#fde68a] px-3 py-2">
+                  <div>
+                    <div className="text-xs font-black text-[#0f172a]">🏏 Mega Slap Bat (Lv {stealHud.batLevel})</div>
+                    <div className="text-[11px] font-semibold text-[#475569]">Tryck [F] för att chocka vakter längre!</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendShopBuy('bat')}
+                    className="px-3 py-1.5 rounded-lg bg-[#d97706] text-white text-xs font-black cursor-pointer"
+                  >
+                    ${formatBigNumber(550 * Math.pow(3, stealHud.batLevel))}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between rounded-xl bg-[#faf5ff] border border-[#d8b4fe] px-3 py-2">
+                  <div>
+                    <div className="text-xs font-black text-[#581c87]">👑 REBIRTH (R{stealHud.rebirths})</div>
+                    <div className="text-[11px] font-semibold text-[#6b21a8]">+{stealHud.rebirths + 2}× Inkomst &amp; fler piedestaler!</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendShopBuy('rebirth')}
+                    className="px-3 py-1.5 rounded-lg bg-[#7c3aed] text-white text-xs font-black cursor-pointer"
+                  >
+                    ${formatBigNumber(15000 * Math.pow(4, stealHud.rebirths))}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* MULTIPLICATION MAGE DEDICATED STORE MENU */}
         {slug === 'mage-3x3' && mageStoreOpen && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0f172a]/70 p-3">
@@ -12387,6 +13122,32 @@ export default function ThreeMathGames({
             className="px-3.5 py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#d97706] text-white text-xs font-black cursor-pointer"
           >
             🏪 Bas &amp; Strandbutik
+          </button>
+        </div>
+      )}
+
+      {slug === 'steal-brainrot-3x3' && (
+        <div className="flex flex-wrap items-center justify-end gap-2 rounded-xl bg-[#fdf2f8] border border-[#f9a8d4] px-3 py-2">
+          <button
+            type="button"
+            onClick={() => sendVirtualKey('e')}
+            className="px-3 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-black cursor-pointer"
+          >
+            🤝 Köp / Stjäl / Lås (E)
+          </button>
+          <button
+            type="button"
+            onClick={() => sendVirtualKey('f')}
+            className="px-3 py-1.5 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-black cursor-pointer"
+          >
+            🏏 Slap Bat (F)
+          </button>
+          <button
+            type="button"
+            onClick={() => setStealShopOpen(true)}
+            className="px-3.5 py-1.5 rounded-lg bg-[#ec4899] hover:bg-[#db2777] text-white text-xs font-black cursor-pointer"
+          >
+            🏪 Steal Butik &amp; Rebirth (B)
           </button>
         </div>
       )}
